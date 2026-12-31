@@ -1,5 +1,5 @@
 /* Busones PWA: cache do shell e dos dados estáticos; /api/its sempre da rede. */
-const CACHE = 'busones-shell-v4';
+const CACHE = 'busones-shell-v5';
 const PRECACHE = [
   './', 'index.html', 'style.css', 'app.js', 'core.js', 'manifest.webmanifest', 'favicon.svg',
   'icons/icon-192.png', 'icons/icon-512.png',

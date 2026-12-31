@@ -5,7 +5,7 @@
   'use strict';
 
   const C = window.BusonesCore;
-  const APP_VERSION = '0.3.0';
+  const APP_VERSION = '0.3.1';
   const MAX_FAV = 9;
   const MAX_PINNED_BUSES = 3;
   const NEARBY_RADIUS_M = 700;
@@ -728,11 +728,10 @@
     const wide = window.innerWidth >= 900;
     const sheet = Array.from(document.querySelectorAll('.sheet')).find((el) => !el.hidden);
     const card = $('#focus-card');
-    const cardBottom = card.hidden ? 0 : card.getBoundingClientRect().bottom + 16;
-    const barTop = $('#searchbar').hidden || wide ? 32 : $('#searchbar').getBoundingClientRect().bottom + 24;
-    const top = !wide && cardBottom < window.innerHeight * 0.55 ? Math.max(barTop, cardBottom) : barTop;
-    if (wide) return { top, bottom: 32, left: sheet ? 456 : card.hidden ? 120 : 380, right: 40 };
-    return { top, bottom: (sheet ? sheet.offsetHeight : 0) + 28, left: $('#rail').hidden ? 28 : 96, right: 28 };
+    const cardHeight = card.hidden ? 0 : card.offsetHeight + 12;
+    const top = $('#searchbar').hidden || wide ? 32 : $('#searchbar').getBoundingClientRect().bottom + 24;
+    if (wide) return { top, bottom: 32, left: sheet ? 456 : card.hidden ? 120 : 420, right: 40 };
+    return { top, bottom: (sheet ? sheet.offsetHeight : cardHeight) + 40, left: $('#rail').hidden ? 28 : 96, right: 28 };
   }
 
   function fitPoints(points, padding) {
@@ -899,9 +898,9 @@
     };
     const lineChip = (code) => chip(code, 'select-line', '', `Linha ${code}`, false, focused && !pinnedFocus && code === state.selectedCode);
     const loose = focused && !pinnedFocus && !state.favorites.includes(state.selectedCode);
-    rail.innerHTML = (loose ? lineChip(state.selectedCode) : '')
-      + state.pinnedBuses.map(pinnedChip).join('')
-      + state.favorites.map(lineChip).join('');
+    rail.innerHTML = state.pinnedBuses.map(pinnedChip).join('')
+      + state.favorites.map(lineChip).join('')
+      + (loose ? lineChip(state.selectedCode) : '');
     if (focused) renderFocusCard(pinnedFocus);
   }
 
@@ -924,23 +923,16 @@
       ${dirs.length > 1 && !pinnedFocus ? `<div class="focus-dirs" role="group" aria-label="Sentido">${dirs.map((dir, index) => option(index, C.directionLabel(dir))).join('')}${option(null, dirs.length === 2 ? 'Ambos' : 'Todos')}</div>` : ''}
       <div class="focus-actions">
         <button class="open-details" type="button" data-action="show-details"${line ? '' : ' disabled'}>Detalhes</button>
-        <button type="button" ${pinAction} data-code="${esc(state.selectedCode)}"${saved ? ' data-leave' : ''}>${icon(saved ? 'close' : 'pushpin-empty')}${saved ? 'Remover' : 'Fixar'}</button>
+        <button type="button" ${pinAction} data-code="${esc(state.selectedCode)}"${saved ? ' data-leave' : ''}>${saved ? 'Remover' : 'Fixar'}</button>
       </div>`;
-    placeFocusCard();
-  }
-
-  function placeFocusCard() {
-    const card = $('#focus-card');
-    const chip = document.querySelector('#rail [aria-pressed="true"]');
-    if (card.hidden || !chip) return;
-    const lowest = window.innerHeight - card.offsetHeight - 16;
-    card.style.top = Math.max($('#rail').getBoundingClientRect().top, Math.min(chip.getBoundingClientRect().top, lowest)) + 'px';
   }
 
   function applyInsets() {
     const sheet = Array.from(document.querySelectorAll('.sheet')).find((el) => !el.hidden);
     const covered = sheet && window.innerWidth < 900 ? sheet.offsetHeight : 0;
-    $('#locate').style.bottom = covered + 14 + 'px';
+    const card = $('#focus-card');
+    const lifted = !card.hidden && window.innerWidth < 900 ? card.offsetHeight + 12 : 0;
+    $('#locate').style.bottom = `calc(env(safe-area-inset-bottom) + ${covered + lifted + 26}px)`;
     $('#credits').style.bottom = covered + 6 + 'px';
   }
 
@@ -1322,9 +1314,8 @@
     loadLocal();
     wire();
     window.addEventListener('resize', applyInsets);
-    window.addEventListener('resize', placeFocusCard);
-    $('#rail').addEventListener('scroll', placeFocusCard, { passive: true });
     const observer = new ResizeObserver(applyInsets);
+    observer.observe($('#focus-card'));
     document.querySelectorAll('.sheet').forEach((el) => observer.observe(el));
     setInterval(updateAges, 1000);
     render();

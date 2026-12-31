@@ -72,7 +72,7 @@ fun BusMap(
     selectedStopId: String?,
     userLocation: Pt?,
     mapCommand: MapCommand?,
-    coveredTopPx: Float,
+    coveredBottomPx: Float,
     sheetOpen: Boolean,
     onBusTap: (String, String) -> Unit,
     onEmptyTap: () -> Unit,
@@ -150,7 +150,7 @@ fun BusMap(
                 val dir = cmd.dirIndex?.let { line.dirs.getOrNull(it) }
                 val pts = if (dir != null) dir.geometry.points else line.dirs.flatMap { it.geometry.points }
                 if (sheetOpen) map.fit(pts, topPx = 60 * d, bottomPx = mapView.height * 0.58f, sidePx = 28 * d)
-                else map.fit(pts, topPx = maxOf(130 * d, (coveredTopPx + 16 * d).takeIf { it < mapView.height * 0.55f } ?: 0f), bottomPx = 90 * d, sidePx = 36 * d, leftPx = 100 * d)
+                else map.fit(pts, topPx = 130 * d, bottomPx = 90 * d + coveredBottomPx, sidePx = 36 * d, leftPx = 100 * d)
             }
             MapCommand.Kind.FIT_BUSES ->
                 map.fit(overview.map { Pt(it.bus.lat, it.bus.lon) }, topPx = 130 * d, bottomPx = 90 * d, sidePx = 36 * d, leftPx = 100 * d)

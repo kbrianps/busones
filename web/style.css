@@ -49,13 +49,14 @@ h1, h2, h3, p { margin: 0; }
 .line-badge.long { font-size: 14px; }
 .line-badge.xlong { font-size: 11px; padding: 0 5px; }
 
-#locate { position: fixed; z-index: 10; right: 14px; bottom: 14px; width: 50px; height: 50px; border-radius: 16px; background: var(--surface); box-shadow: var(--lift); display: grid; place-items: center; }
+#locate { position: fixed; z-index: 10; right: 12px; bottom: 26px; width: 50px; height: 50px; border-radius: 16px; background: var(--surface); box-shadow: var(--lift); display: grid; place-items: center; }
 
 .sheet { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; margin: 0 auto; max-width: 480px; max-height: min(64vh, 620px); background: var(--surface); border-radius: 22px 22px 0 0; box-shadow: var(--lift); display: flex; flex-direction: column; overflow: hidden; padding-bottom: env(safe-area-inset-bottom); }
 .scroll { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 
-#rail { position: fixed; z-index: 10; left: 12px; top: calc(env(safe-area-inset-top) + 76px); max-height: calc(100vh - 150px); display: flex; flex-direction: column; gap: 7px; overflow-y: auto; scrollbar-width: none; padding: 2px 12px 12px 2px; margin: -2px 0 0 -2px; max-width: calc(100vw - 20px); pointer-events: none; align-items: flex-start; }
+#rail { position: fixed; z-index: 10; left: 12px; bottom: calc(env(safe-area-inset-bottom) + 19px); max-height: calc(100dvh - 130px); display: flex; flex-direction: column; gap: 7px; overflow-y: auto; scrollbar-width: none; padding: 6px 12px 5px 3px; margin-left: -3px; max-width: calc(100vw - 20px); pointer-events: none; align-items: flex-start; }
 #rail > * { pointer-events: auto; }
+#rail > :first-child { margin-top: auto; }
 .rail-chip { width: 60px; height: 40px; flex: none; display: flex; align-items: center; justify-content: center; gap: 1px; border-radius: 11px; font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px #fff, 0 3px 8px rgba(16, 34, 46, .28); margin: 2px; }
 .rail-chip.long { font-size: 14px; }
 .rail-chip.xlong { font-size: 11px; }
@@ -134,7 +135,7 @@ h1, h2, h3, p { margin: 0; }
 @media (min-width: 900px) {
   #top { right: auto; width: 424px; padding: 16px 0 0 16px; }
   .sheet { left: 16px; right: auto; width: 408px; bottom: 16px; border-radius: 22px; max-height: calc(100vh - 110px); }
-  #rail { left: 16px; top: 84px; }
+  #rail { left: 16px; }
   #line-sheet { max-height: calc(100vh - 32px); }
   #credits { left: auto; right: 80px; }
 }
@@ -148,17 +149,15 @@ h1, h2, h3, p { margin: 0; }
 .option[aria-checked="true"] i { background: #0B8A3E; }
 .option[aria-checked="true"] i::after { transform: translateX(20px); }
 .rail-chip[aria-pressed="true"] { box-shadow: 0 0 0 2px #fff, 0 0 0 4.5px var(--ink); }
-#focus-card { position: fixed; z-index: 11; left: 88px; width: min(264px, calc(100vw - 100px)); padding: 12px; border-radius: 16px; background: var(--surface); box-shadow: var(--lift); display: flex; flex-direction: column; gap: 10px; }
-#focus-card p { padding: 0 2px; }
+#focus-card { position: fixed; z-index: 11; left: 86px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 26px); max-width: 320px; padding: 14px 12px 12px; border-radius: 18px; background: var(--surface); box-shadow: var(--lift); display: grid; gap: 8px; }
+#focus-card p { padding: 0 4px 2px; min-width: 0; }
 #focus-card strong, #focus-card small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #focus-card strong { font-size: 16px; line-height: 20px; }
 #focus-card small { font-size: 13px; line-height: 18px; color: var(--muted); }
-.focus-dirs { display: flex; padding: 3px; border-radius: 12px; background: var(--mist); overflow-x: auto; scrollbar-width: none; }
-.focus-dirs button { flex: 1 0 auto; min-width: 64px; height: 38px; padding: 0 8px; border-radius: 9px; text-align: center; font-size: 14px; font-weight: 600; }
+#focus-card button { height: 44px; padding: 0 6px; border-radius: 10px; text-align: center; font-size: 15px; font-weight: 600; white-space: nowrap; }
+.focus-dirs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(64px, 1fr); border-radius: 10px; background: var(--mist); overflow-x: auto; scrollbar-width: none; }
 .focus-dirs [aria-pressed="true"] { background: var(--accent); color: #fff; }
-.focus-actions { display: flex; gap: 8px; }
-.focus-actions button { flex: 1; height: 44px; display: flex; align-items: center; justify-content: center; gap: 5px; border-radius: 12px; font-size: 15px; font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--line); }
-.focus-actions .open-details { background: var(--ink); color: #fff; box-shadow: none; }
-.focus-actions .open-details:disabled { opacity: .5; }
-.focus-actions .icon { width: 18px; height: 18px; }
-@media (min-width: 900px) { #focus-card { left: 92px; } }
+.focus-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.focus-actions button { background: var(--mist); }
+.focus-actions button:disabled { opacity: .5; }
+@media (min-width: 900px) { #focus-card { left: 92px; right: auto; width: 320px; } }
