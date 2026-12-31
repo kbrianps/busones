@@ -5,7 +5,7 @@
   'use strict';
 
   const C = window.BusonesCore;
-  const APP_VERSION = '0.2.0';
+  const APP_VERSION = '0.3.0';
   const MAX_FAV = 9;
   const MAX_PINNED_BUSES = 3;
   const NEARBY_RADIUS_M = 700;
@@ -41,6 +41,8 @@
     lastFetchedAt: null,
     minuteUtc: null,
     overlay: 'none',
+    details: false,
+    selectedCode: null,
     selectedBusId: null,
     selectedStopId: null,
     lineTab: 0,
@@ -318,6 +320,8 @@
     state.lineTab = 0;
     state.notice = null;
     state.overlay = 'line';
+    state.details = false;
+    state.selectedCode = clean;
     setLineParam(clean);
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     render();
@@ -327,6 +331,7 @@
     if (!line) {
       state.fetching = false;
       state.overlay = 'none';
+      state.selectedCode = null;
       setNotice(`Linha ${clean} não encontrada no catálogo do Rio.`);
       render();
       startOverview();
@@ -345,6 +350,14 @@
     startPolling(line);
   }
 
+  function showDetails(open) {
+    state.details = open;
+    render();
+    const bus = state.buses.find((b) => b.id === state.selectedBusId);
+    if (bus) focusBus(bus);
+    else if (state.selectedLine) fitLine(state.selectedLine, state.selectedDirIndex);
+  }
+
   function closeLine() {
     stopPolling();
     state.selectionToken++;
@@ -357,6 +370,8 @@
     state.selectedStopId = null;
     state.lineTab = 0;
     state.overlay = 'none';
+    state.details = false;
+    state.selectedCode = null;
     setLineParam(null);
     render();
     fitOverview();
@@ -513,6 +528,7 @@
   }
   function selectBus(id) {
     state.selectedBusId = state.selectedBusId === id ? null : id;
+    renderHome();
     renderLineSheet();
     renderMap();
   }
@@ -569,7 +585,10 @@
     map.on('click', (e) => {
       const { x, y } = e.point;
       const hit = map.queryRenderedFeatures([[x - 10, y - 10], [x + 10, y + 10]], { layers: ['buses'] })[0];
-      if (!hit) return;
+      if (!hit) {
+        if (state.overlay === 'line' && !state.details) closeLine();
+        return;
+      }
       if (state.selectedLine) selectBus(hit.properties.bus);
       else selectLine(hit.properties.line, hit.properties.bus);
     });
@@ -708,8 +727,11 @@
   function visibleArea() {
     const wide = window.innerWidth >= 900;
     const sheet = Array.from(document.querySelectorAll('.sheet')).find((el) => !el.hidden);
-    const top = $('#searchbar').hidden || wide ? 32 : $('#searchbar').getBoundingClientRect().bottom + 24;
-    if (wide) return { top, bottom: 32, left: sheet ? 456 : 120, right: 40 };
+    const card = $('#focus-card');
+    const cardBottom = card.hidden ? 0 : card.getBoundingClientRect().bottom + 16;
+    const barTop = $('#searchbar').hidden || wide ? 32 : $('#searchbar').getBoundingClientRect().bottom + 24;
+    const top = !wide && cardBottom < window.innerHeight * 0.55 ? Math.max(barTop, cardBottom) : barTop;
+    if (wide) return { top, bottom: 32, left: sheet ? 456 : card.hidden ? 120 : 380, right: 40 };
     return { top, bottom: (sheet ? sheet.offsetHeight : 0) + 28, left: $('#rail').hidden ? 28 : 96, right: 28 };
   }
 
@@ -753,7 +775,7 @@
     const dir = dirIndex != null ? line.dirs[dirIndex] : null;
     const points = dir ? dir.geometry.points : line.dirs.flatMap((d) => d.geometry.points);
     const area = visibleArea();
-    if (window.innerWidth < 900) area.bottom = Math.min(window.innerHeight * 0.64, 620) + 20;
+    if (window.innerWidth < 900 && state.details) area.bottom = Math.min(window.innerHeight * 0.64, 620) + 20;
     fitPoints(points, area);
   }
 
@@ -814,7 +836,7 @@
     const clearBtn = $('#search-clear');
     if (clearBtn) clearBtn.hidden = !state.query;
     $('#open-settings').hidden = !!state.query;
-    $('#searchbar').hidden = state.overlay === 'line';
+    $('#searchbar').hidden = state.overlay === 'line' && state.details;
     const suggestions = $('#suggestions');
     if (state.query.trim()) {
       suggestions.hidden = false;
@@ -848,26 +870,71 @@
     }
   }
 
+  function busPlace(b) {
+    if (b.nextStop) return `A ${formatDistance(b.distanceToNextStopM || 0)} de ${b.nextStop.name}`;
+    return b.dirIndex == null ? 'Sentido ainda não confirmado' : 'Fora do trajeto';
+  }
+
   function renderHome() {
     const home = state.overlay === 'none';
     const empty = !state.favorites.length && !state.pinnedBuses.length;
-    $('#locate').hidden = !home;
+    const focused = state.overlay === 'line' && !state.details;
+    $('#locate').hidden = !home && !focused;
     $('#welcome').hidden = !home || !empty;
     const rail = $('#rail');
-    rail.hidden = !home || empty || !!state.query.trim();
+    const card = $('#focus-card');
+    card.hidden = !focused || !!state.query.trim();
+    rail.hidden = !(home && !empty) && !focused || !!state.query.trim();
     if (rail.hidden) return;
-    const chip = (code, action, attrs, label, pinned) => {
+    const pinnedFocus = focused && state.pinnedBuses.some((pin) => pin.line === state.selectedCode && pin.id === state.selectedBusId);
+    const chip = (code, action, attrs, label, pinned, active) => {
       const { color, text } = lineColors(code);
-      return `<button class="rail-chip${sizeClass(code)}" type="button" data-action="${action}" data-code="${esc(code)}" ${attrs} aria-label="${esc(label)}" style="background:${color};color:${text}">${pinned ? icon('pushpin') : ''}${esc(code)}</button>`;
+      return `<button class="rail-chip${sizeClass(code)}" type="button" data-action="${active ? 'close-line' : action}" data-code="${esc(code)}" ${attrs} aria-label="${esc(label)}"${active ? ' aria-pressed="true"' : ''} style="background:${color};color:${text}">${pinned ? icon('pushpin') : ''}${esc(code)}</button>`;
     };
     const serverNow = Date.now() + state.serverOffsetMs;
     const pinnedChip = (pin) => {
       const entry = state.live.get(pin.line);
-      const silent = entry && !entry.buses.some((b) => b.id === pin.id && !C.isSilent(b, serverNow));
-      return chip(pin.line, 'open-pinned', `data-id="${esc(pin.id)}"${silent ? ' data-silent' : ''}`, `Ônibus ${pin.id}, linha ${pin.line}${silent ? ', sem sinal' : ''}`, true);
+      const silent = (home || pin.line === state.selectedCode) && entry && !entry.buses.some((b) => b.id === pin.id && !C.isSilent(b, serverNow));
+      return chip(pin.line, 'open-pinned', `data-id="${esc(pin.id)}"${silent ? ' data-silent' : ''}`, `Ônibus ${pin.id}, linha ${pin.line}${silent ? ', sem sinal' : ''}`, true, pinnedFocus && pin.id === state.selectedBusId);
     };
-    rail.innerHTML = state.pinnedBuses.map(pinnedChip).join('')
-      + state.favorites.map((code) => chip(code, 'select-line', '', `Linha ${code}`, false)).join('');
+    const lineChip = (code) => chip(code, 'select-line', '', `Linha ${code}`, false, focused && !pinnedFocus && code === state.selectedCode);
+    const loose = focused && !pinnedFocus && !state.favorites.includes(state.selectedCode);
+    rail.innerHTML = (loose ? lineChip(state.selectedCode) : '')
+      + state.pinnedBuses.map(pinnedChip).join('')
+      + state.favorites.map(lineChip).join('');
+    if (focused) renderFocusCard(pinnedFocus);
+  }
+
+  function renderFocusCard(pinnedFocus) {
+    const card = $('#focus-card');
+    const line = state.selectedLine;
+    const bus = state.buses.find((b) => b.id === state.selectedBusId);
+    const dirs = line ? line.dirs : [];
+    const headsign = (index) => (dirs[index] && dirs[index].headsign ? `Para ${dirs[index].headsign}` : '');
+    const title = !line ? 'Abrindo a linha…' : (bus ? headsign(bus.dirIndex) : headsign(state.selectedDirIndex)) || line.name || `Linha ${line.code}`;
+    const where = state.error ? 'Sem atualização agora' : bus ? busPlace(bus) : pinnedFocus ? 'Sem sinal agora' : '';
+    const option = (index, label) => {
+      const on = state.selectedDirIndex === index;
+      return `<button type="button" data-action="select-dir" data-index="${index == null ? '' : index}" aria-pressed="${on}">${label}</button>`;
+    };
+    const saved = pinnedFocus || state.favorites.includes(state.selectedCode);
+    const pinAction = pinnedFocus ? `data-action="toggle-bus-pin" data-id="${esc(state.selectedBusId)}"` : 'data-action="toggle-fav"';
+    card.style.setProperty('--accent', lineColors(state.selectedCode).color);
+    card.innerHTML = `<p><strong>${esc(title)}</strong>${where ? `<small>${esc(where)}</small>` : ''}</p>
+      ${dirs.length > 1 && !pinnedFocus ? `<div class="focus-dirs" role="group" aria-label="Sentido">${dirs.map((dir, index) => option(index, C.directionLabel(dir))).join('')}${option(null, dirs.length === 2 ? 'Ambos' : 'Todos')}</div>` : ''}
+      <div class="focus-actions">
+        <button class="open-details" type="button" data-action="show-details"${line ? '' : ' disabled'}>Detalhes</button>
+        <button type="button" ${pinAction} data-code="${esc(state.selectedCode)}"${saved ? ' data-leave' : ''}>${icon(saved ? 'close' : 'pushpin-empty')}${saved ? 'Remover' : 'Fixar'}</button>
+      </div>`;
+    placeFocusCard();
+  }
+
+  function placeFocusCard() {
+    const card = $('#focus-card');
+    const chip = document.querySelector('#rail [aria-pressed="true"]');
+    if (card.hidden || !chip) return;
+    const lowest = window.innerHeight - card.offsetHeight - 16;
+    card.style.top = Math.max($('#rail').getBoundingClientRect().top, Math.min(chip.getBoundingClientRect().top, lowest)) + 'px';
   }
 
   function applyInsets() {
@@ -879,7 +946,7 @@
 
   function renderLineSheet() {
     const sheet = $('#line-sheet');
-    if (state.overlay !== 'line') {
+    if (state.overlay !== 'line' || !state.details) {
       sheet.hidden = true;
       sheet.innerHTML = '';
       return;
@@ -925,7 +992,7 @@
       } else {
         content = `<div class="scroll list">${dirBuses.map((b) => {
           const pinned = C.isBusPinned(state.pinnedBuses, b.id);
-          const where = b.nextStop ? `A ${formatDistance(b.distanceToNextStopM || 0)} de ${b.nextStop.name}` : 'Sentido ainda não confirmado';
+          const where = busPlace(b);
           const silent = C.isSilent(b, serverNow);
           const speed = !silent && b.speedKmh != null && Number.isFinite(b.speedKmh) ? `, ${formatSpeed(b.speedKmh)}` : '';
           const heading = showsBoth && line.dirs[b.dirIndex] && line.dirs[b.dirIndex].headsign ? `Para ${line.dirs[b.dirIndex].headsign}, ` : '';
@@ -969,7 +1036,7 @@
           <span class="band-code${sizeClass(line.code)}">${esc(line.code)}</span>
           <h2>${esc(line.name || `Linha ${line.code}`)}</h2>
           ${pinButton(fav, 'toggle-fav', `data-code="${esc(line.code)}"`, `linha ${line.code}`)}
-          <button class="icon-btn" type="button" data-action="close-line" aria-label="Fechar linha">${icon('close')}</button>
+          <button class="icon-btn" type="button" data-action="hide-details" aria-label="Fechar detalhes">${icon('close')}</button>
         </div>
         ${chips}
       </div>
@@ -1190,8 +1257,11 @@
           e.preventDefault();
           e.stopPropagation();
           toggleFavorite(code);
+          if ('leave' in target.dataset) closeLine();
           break;
         case 'close-line': closeLine(); break;
+        case 'show-details': showDetails(true); break;
+        case 'hide-details': showDetails(false); break;
         case 'select-dir': selectDir(target.dataset.index === '' ? null : Number(target.dataset.index)); break;
         case 'select-tab': selectLineTab(Number(target.dataset.tab)); break;
         case 'select-bus': selectBus(target.dataset.id); break;
@@ -1203,7 +1273,10 @@
         case 'open-settings': openSettings(); break;
         case 'close-settings': closeSettings(); break;
         case 'toggle-option': toggleOption(target.dataset.option); break;
-        case 'toggle-bus-pin': toggleBusPin(code, target.dataset.id); break;
+        case 'toggle-bus-pin':
+          toggleBusPin(code, target.dataset.id);
+          if ('leave' in target.dataset) closeLine();
+          break;
         case 'open-pinned': selectLine(code, target.dataset.id); break;
         case 'locate': locateAndShowNearby(); break;
         case 'close-nearby': closeNearby(); break;
@@ -1219,6 +1292,7 @@
       if (e.key !== 'Escape') return;
       if (state.overlay === 'settings') closeSettings();
       else if (state.overlay === 'nearby') closeNearby();
+      else if (state.overlay === 'line' && state.details) showDetails(false);
       else if (state.overlay === 'line') closeLine();
     });
 
@@ -1248,6 +1322,8 @@
     loadLocal();
     wire();
     window.addEventListener('resize', applyInsets);
+    window.addEventListener('resize', placeFocusCard);
+    $('#rail').addEventListener('scroll', placeFocusCard, { passive: true });
     const observer = new ResizeObserver(applyInsets);
     document.querySelectorAll('.sheet').forEach((el) => observer.observe(el));
     setInterval(updateAges, 1000);

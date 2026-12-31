@@ -46,6 +46,8 @@ data class BusonesUiState(
     val lastFetchedAtMs: Long? = null,
     val minuteUtc: String? = null,
     val overlay: Overlay = Overlay.NONE,
+    val details: Boolean = false,
+    val selectedCode: String? = null,
     val selectedBusId: String? = null,
     val selectedStopId: String? = null,
     val nearbyStops: List<StopNearby> = emptyList(),

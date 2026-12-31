@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -42,6 +44,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,15 +57,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -71,8 +80,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kbrianps.busones.R
 import com.kbrianps.busones.core.data.isSilent
-import com.kbrianps.busones.core.data.overviewRoutes
+import com.kbrianps.busones.core.data.label
 import com.kbrianps.busones.core.data.overviewBuses
+import com.kbrianps.busones.core.data.overviewRoutes
 import com.kbrianps.busones.core.model.LineSummary
 import com.kbrianps.busones.ui.BusonesUiState
 import com.kbrianps.busones.ui.BusonesViewModel
@@ -81,7 +91,9 @@ import com.kbrianps.busones.ui.components.BusMap
 import com.kbrianps.busones.ui.components.LineBadge
 import com.kbrianps.busones.ui.components.PinButton
 import com.kbrianps.busones.ui.components.SheetShape
+import com.kbrianps.busones.ui.components.busPlace
 import com.kbrianps.busones.ui.theme.BusonesTheme
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 @Composable
@@ -113,7 +125,7 @@ fun BusonesApp(vm: BusonesViewModel) {
 
     BackHandler(enabled = state.overlay != Overlay.NONE) {
         when (state.overlay) {
-            Overlay.LINE -> vm.closeLine()
+            Overlay.LINE -> if (state.details) vm.showDetails(false) else vm.closeLine()
             Overlay.NEARBY -> vm.closeNearby()
             Overlay.SETTINGS -> vm.closeSettings()
             Overlay.NONE -> Unit
@@ -176,9 +188,13 @@ fun BusonesApp(vm: BusonesViewModel) {
             if (state.showRoutes) overviewRoutes(state.live, state.favorites, state.pinnedBuses, state.dirChoice) else emptyList()
         }
 
+        var chipTop by remember { mutableFloatStateOf(0f) }
+        var cardHeight by remember { mutableIntStateOf(0) }
+        var rootHeight by remember { mutableIntStateOf(0) }
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onSizeChanged { rootHeight = it.height }
                 .background(MaterialTheme.colorScheme.background),
         ) {
             val overview = remember(state.live, state.favorites, state.pinnedBuses, state.dirChoice) {
@@ -204,6 +220,9 @@ fun BusonesApp(vm: BusonesViewModel) {
                 userLocation = state.userLocation,
                 mapCommand = state.mapCommand,
                 onBusTap = { line, id -> if (state.selectedLine == null) vm.selectLine(line, id) else vm.selectBus(id) },
+                coveredTopPx = if (state.overlay == Overlay.LINE && !state.details) chipTop + cardHeight else 0f,
+                sheetOpen = state.details || state.overlay == Overlay.NEARBY,
+                onEmptyTap = { if (state.overlay == Overlay.LINE && !state.details) vm.closeLine() },
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -214,7 +233,7 @@ fun BusonesApp(vm: BusonesViewModel) {
                     .padding(horizontal = 12.dp)
                     .padding(top = 8.dp),
             ) {
-                if (state.overlay != Overlay.LINE) SearchBar(
+                if (!(state.overlay == Overlay.LINE && state.details)) SearchBar(
                     onSettings = vm::openSettings,
                     query = state.query,
                     onQueryChange = vm::onQueryChange,
@@ -243,13 +262,16 @@ fun BusonesApp(vm: BusonesViewModel) {
                 }
             }
 
-            if (state.overlay == Overlay.NONE) {
-                val empty = state.favorites.isEmpty() && state.pinnedBuses.isEmpty()
+            val focused = state.overlay == Overlay.LINE && !state.details
+            if (state.overlay == Overlay.NONE || focused) {
+                val empty = !focused && state.favorites.isEmpty() && state.pinnedBuses.isEmpty()
                 if (!empty && state.query.isBlank()) {
                     PinnedRail(
                         state = state,
                         onLine = { vm.selectLine(it) },
                         onBus = vm::selectLine,
+                        onClose = vm::closeLine,
+                        onActivePlaced = { chipTop = it },
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .statusBarsPadding()
@@ -273,8 +295,18 @@ fun BusonesApp(vm: BusonesViewModel) {
                 }
             }
 
+            if (focused && state.query.isBlank()) {
+                FocusCard(
+                    state = state,
+                    vm = vm,
+                    modifier = Modifier
+                        .offset { IntOffset(86.dp.roundToPx(), chipTop.roundToInt().coerceAtMost(rootHeight - cardHeight - 24.dp.roundToPx()).coerceAtLeast(0)) }
+                        .onSizeChanged { cardHeight = it.height },
+                )
+            }
+
             when (state.overlay) {
-                Overlay.LINE -> LineSheet(state = state, vm = vm, modifier = Modifier.align(Alignment.BottomCenter))
+                Overlay.LINE -> if (state.details) LineSheet(state = state, vm = vm, modifier = Modifier.align(Alignment.BottomCenter))
                 Overlay.NEARBY -> NearbySheet(state = state, vm = vm, modifier = Modifier.align(Alignment.BottomCenter))
                 else -> Unit
             }
@@ -461,36 +493,50 @@ private fun PinnedRail(
     state: BusonesUiState,
     onLine: (String) -> Unit,
     onBus: (String, String) -> Unit,
+    onClose: () -> Unit,
+    onActivePlaced: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val byCode = remember(state.catalog) { state.catalog.associateBy { it.code } }
     val serverNow = System.currentTimeMillis() + state.serverOffsetMs
+    val focused = state.overlay == Overlay.LINE
+    val pinnedFocus = focused && state.pinnedBuses.any { it.line == state.selectedCode && it.id == state.selectedBusId }
+    @Composable
+    fun LineChip(code: String) {
+        val active = focused && !pinnedFocus && code == state.selectedCode
+        RailChip(
+            code = code,
+            colors = state.lineColors(code, byCode[code]?.colorArgb, byCode[code]?.textColorArgb),
+            label = "Linha $code",
+            active = active,
+            onPlaced = onActivePlaced,
+            onClick = { if (active) onClose() else onLine(code) },
+        )
+    }
+
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
             .padding(start = 12.dp, top = 4.dp, end = 8.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
+        state.selectedCode?.takeIf { focused && !pinnedFocus && it !in state.favorites }?.let { LineChip(it) }
         state.pinnedBuses.forEach { pin ->
+            val active = pinnedFocus && pin.id == state.selectedBusId
             val entry = state.live[pin.line]
-            val silent = entry != null && entry.buses.none { it.id == pin.id && !it.isSilent(serverNow) }
+            val silent = (!focused || pin.line == state.selectedCode) && entry != null && entry.buses.none { it.id == pin.id && !it.isSilent(serverNow) }
             RailChip(
                 code = pin.line,
                 colors = state.lineColors(pin.line, byCode[pin.line]?.colorArgb, byCode[pin.line]?.textColorArgb),
                 label = "Ônibus ${pin.id}, linha ${pin.line}" + if (silent) ", sem sinal" else "",
                 pinned = true,
                 silent = silent,
-                onClick = { onBus(pin.line, pin.id) },
+                active = active,
+                onPlaced = onActivePlaced,
+                onClick = { if (active) onClose() else onBus(pin.line, pin.id) },
             )
         }
-        state.favorites.forEach { code ->
-            RailChip(
-                code = code,
-                colors = state.lineColors(code, byCode[code]?.colorArgb, byCode[code]?.textColorArgb),
-                label = "Linha $code",
-                onClick = { onLine(code) },
-            )
-        }
+        state.favorites.forEach { LineChip(it) }
     }
 }
 
@@ -501,6 +547,8 @@ private fun RailChip(
     label: String,
     pinned: Boolean = false,
     silent: Boolean = false,
+    active: Boolean = false,
+    onPlaced: (Float) -> Unit = {},
     onClick: () -> Unit,
 ) {
     val content = if (silent) Color.White else colors.second
@@ -508,10 +556,14 @@ private fun RailChip(
         onClick = onClick,
         modifier = Modifier
             .size(width = 62.dp, height = 42.dp)
-            .semantics { contentDescription = label },
+            .then(if (active) Modifier.onGloballyPositioned { onPlaced(it.positionInRoot().y) } else Modifier)
+            .semantics {
+                contentDescription = label
+                selected = active
+            },
         shape = RoundedCornerShape(12.dp),
         color = if (silent) Color(0xFF8A949B) else colors.first,
-        border = BorderStroke(2.dp, Color.White),
+        border = BorderStroke(if (active) 3.dp else 2.dp, if (active) MaterialTheme.colorScheme.onSurface else Color.White),
         shadowElevation = 4.dp,
     ) {
         Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
@@ -525,6 +577,124 @@ private fun RailChip(
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
             )
+        }
+    }
+}
+
+@Composable
+private fun FocusCard(state: BusonesUiState, vm: BusonesViewModel, modifier: Modifier = Modifier) {
+    val code = state.selectedCode ?: return
+    val line = state.selectedLine
+    val bus = state.buses.firstOrNull { it.id == state.selectedBusId }
+    val pin = state.pinnedBuses.firstOrNull { it.line == code && it.id == state.selectedBusId }
+    val dirs = line?.dirs.orEmpty()
+    val headsign = dirs.firstOrNull { it.index == if (bus != null) bus.dirIndex else state.selectedDirIndex }?.headsign.orEmpty()
+    val title = when {
+        line == null -> "Abrindo a linha…"
+        headsign.isNotBlank() -> "Para $headsign"
+        else -> line.name.ifBlank { "Linha $code" }
+    }
+    val where = when {
+        state.error != null -> "Sem atualização agora"
+        bus != null -> busPlace(bus)
+        pin != null -> "Sem sinal agora"
+        else -> null
+    }
+    val saved = pin != null || code in state.favorites
+    val accent = state.lineColors(code, line?.colorArgb, line?.textColorArgb).first
+    Surface(
+        modifier = modifier.width(264.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 8.dp,
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(horizontal = 2.dp)) {
+                Text(title, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (where != null) {
+                    Text(
+                        text = where,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (dirs.size > 1 && pin == null) {
+                val scrolls = dirs.size > 2
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFEEF2F4))
+                        .then(if (scrolls) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+                        .padding(3.dp),
+                ) {
+                    val slot = if (scrolls) Modifier.width(80.dp) else Modifier.weight(1f)
+                    dirs.forEach { dir ->
+                        DirOption(dir.label(), state.selectedDirIndex == dir.index, accent, slot) { vm.selectDir(dir.index) }
+                    }
+                    DirOption(if (scrolls) "Todos" else "Ambos", state.selectedDirIndex == null, accent, slot) { vm.selectDir(null) }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CardAction("Detalhes", null, true, line != null, Modifier.weight(1f)) { vm.showDetails(true) }
+                CardAction(
+                    label = if (saved) "Remover" else "Fixar",
+                    icon = if (saved) R.drawable.ic_close else R.drawable.ic_pushpin_empty,
+                    primary = false,
+                    enabled = true,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (pin != null) vm.togglePinnedBus(pin.line, pin.id) else vm.toggleFavorite(code)
+                    if (saved) vm.closeLine()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DirOption(label: String, selected: Boolean, accent: Color, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier.height(38.dp),
+        shape = RoundedCornerShape(9.dp),
+        color = if (selected) accent else Color.Transparent,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CardAction(label: String, icon: Int?, primary: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val content = if (primary) Color.White else ink
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(44.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = if (!primary) Color.Transparent else if (enabled) ink else ink.copy(alpha = 0.5f),
+        border = if (primary) null else BorderStroke(1.5.dp, Color(0xFFDCE3E7)),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) Icon(painterResource(icon), contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
+            Text(label, color = content, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }

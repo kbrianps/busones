@@ -72,11 +72,15 @@ fun BusMap(
     selectedStopId: String?,
     userLocation: Pt?,
     mapCommand: MapCommand?,
+    coveredTopPx: Float,
+    sheetOpen: Boolean,
     onBusTap: (String, String) -> Unit,
+    onEmptyTap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val latestOnBusTap by rememberUpdatedState(onBusTap)
+    val latestOnEmptyTap by rememberUpdatedState(onEmptyTap)
     var ready by remember { mutableStateOf<ReadyMap?>(null) }
     val mapView = remember {
         MapLibre.getInstance(context)
@@ -100,7 +104,7 @@ fun BusMap(
         var disposed = false
         mapView.getMapAsync { map ->
             if (disposed) return@getMapAsync
-            setUpMap(map, context) { line, id -> latestOnBusTap(line, id) }
+            setUpMap(map, context, { line, id -> latestOnBusTap(line, id) }, { latestOnEmptyTap() })
             val json = context.assets.open("map-style.json").bufferedReader().use { it.readText() }
             map.setStyle(Style.Builder().fromJson(json)) { style ->
                 if (disposed) return@setStyle
@@ -145,7 +149,8 @@ fun BusMap(
                 val line = selectedLine ?: return@LaunchedEffect
                 val dir = cmd.dirIndex?.let { line.dirs.getOrNull(it) }
                 val pts = if (dir != null) dir.geometry.points else line.dirs.flatMap { it.geometry.points }
-                map.fit(pts, topPx = 60 * d, bottomPx = mapView.height * 0.58f, sidePx = 28 * d)
+                if (sheetOpen) map.fit(pts, topPx = 60 * d, bottomPx = mapView.height * 0.58f, sidePx = 28 * d)
+                else map.fit(pts, topPx = maxOf(130 * d, (coveredTopPx + 16 * d).takeIf { it < mapView.height * 0.55f } ?: 0f), bottomPx = 90 * d, sidePx = 36 * d, leftPx = 100 * d)
             }
             MapCommand.Kind.FIT_BUSES ->
                 map.fit(overview.map { Pt(it.bus.lat, it.bus.lon) }, topPx = 130 * d, bottomPx = 90 * d, sidePx = 36 * d, leftPx = 100 * d)
@@ -153,14 +158,14 @@ fun BusMap(
                 val lat = cmd.lat ?: return@LaunchedEffect
                 val lon = cmd.lon ?: return@LaunchedEffect
                 val metersPerDp = 78271.5 * cos(Math.toRadians(lat)) / 2.0.pow(CENTER_ZOOM)
-                val target = LatLng(lat - SHEET_SHIFT_DP * metersPerDp / 111320.0, lon)
+                val target = LatLng(if (sheetOpen) lat - SHEET_SHIFT_DP * metersPerDp / 111320.0 else lat, lon)
                 map.animateCamera(CameraUpdateFactory.newLatLngZoom(target, CENTER_ZOOM), 400)
             }
         }
     }
 }
 
-private fun setUpMap(map: MapLibreMap, context: Context, onBusTap: (String, String) -> Unit) {
+private fun setUpMap(map: MapLibreMap, context: Context, onBusTap: (String, String) -> Unit, onEmptyTap: () -> Unit) {
     map.cameraPosition = CameraPosition.Builder().target(LatLng(RIO_LAT, RIO_LON)).zoom(11.2).build()
     map.setMinZoomPreference(8.0)
     map.setMaxZoomPreference(18.5)
@@ -177,7 +182,7 @@ private fun setUpMap(map: MapLibreMap, context: Context, onBusTap: (String, Stri
         val p = map.projection.toScreenLocation(latLng)
         val reach = 10 * context.resources.displayMetrics.density
         val hit = map.queryRenderedFeatures(RectF(p.x - reach, p.y - reach, p.x + reach, p.y + reach), LAYER_BUSES).firstOrNull()
-        if (hit != null) onBusTap(hit.getStringProperty("line"), hit.getStringProperty("bus"))
+        if (hit != null) onBusTap(hit.getStringProperty("line"), hit.getStringProperty("bus")) else onEmptyTap()
         hit != null
     }
 }

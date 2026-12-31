@@ -123,8 +123,8 @@ fun LineSheet(
                         tint = content,
                         onClick = { vm.toggleFavorite(line.code) },
                     )
-                    IconButton(onClick = { vm.closeLine() }) {
-                        Icon(painterResource(R.drawable.ic_close), contentDescription = "Fechar linha", tint = content)
+                    IconButton(onClick = { vm.showDetails(false) }) {
+                        Icon(painterResource(R.drawable.ic_close), contentDescription = "Fechar detalhes", tint = content)
                     }
                 }
                 if (line.dirs.size > 1) {

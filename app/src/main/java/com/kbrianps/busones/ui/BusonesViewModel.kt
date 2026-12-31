@@ -137,6 +137,8 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
                 selectedStopId = null,
                 lineTab = 0,
                 overlay = Overlay.LINE,
+                details = false,
+                selectedCode = clean,
             )
         }
         selectionJob = viewModelScope.launch {
@@ -146,6 +148,7 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         fetching = false,
                         overlay = Overlay.NONE,
+                        selectedCode = null,
                         error = "Linha $clean não encontrada no catálogo do Rio.",
                     )
                 }
@@ -408,12 +411,29 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun showDetails(open: Boolean) {
+        _state.update {
+            val bus = it.buses.firstOrNull { b -> b.id == it.selectedBusId }
+            val line = it.selectedLine
+            it.copy(
+                details = open,
+                mapCommand = when {
+                    bus != null -> MapCommand(MapCommand.Kind.CENTER_BUS, ++nonce, lat = bus.lat, lon = bus.lon)
+                    line != null -> MapCommand(MapCommand.Kind.FIT_LINE, ++nonce, lineCode = line.code, dirIndex = it.selectedDirIndex)
+                    else -> it.mapCommand
+                },
+            )
+        }
+    }
+
     fun closeLine() {
         selectionJob?.cancel()
         pollJob?.cancel()
         _state.update {
             it.copy(
                 overlay = Overlay.NONE,
+                details = false,
+                selectedCode = null,
                 selectedLine = null,
                 selectedDirIndex = null,
                 buses = emptyList(),

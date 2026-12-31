@@ -95,7 +95,7 @@ fun rememberNow(): Long {
 
 fun busPlace(bus: Bus): String = bus.nextStop
     ?.let { "A ${formatDistance(bus.distanceToNextStopM ?: 0.0)} de ${it.name}" }
-    ?: "Sentido ainda não confirmado"
+    ?: if (bus.dirIndex == null) "Sentido ainda não confirmado" else "Fora do trajeto"
 
 @Composable
 fun BusPlace(place: String, detail: String, modifier: Modifier = Modifier) {
