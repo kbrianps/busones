@@ -1,0 +1,7 @@
+worker/
+serve.py
+core.test.cjs
+__pycache__
+vendor/leaflet
+vendor/maplibre/leaflet-maplibre-gl.js
+vendor/maplibre/maplibre-gl.css

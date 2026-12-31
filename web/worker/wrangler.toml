@@ -1,0 +1,13 @@
+name = "busones"
+main = "index.js"
+compatibility_date = "2026-12-30"
+
+# Publica a PWA (web/) como assets estáticos e usa o Worker só em /api/*.
+[assets]
+directory = ".."
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[routes]]
+pattern = "busones.kbrianps.com"
+custom_domain = true
