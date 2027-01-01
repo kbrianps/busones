@@ -214,7 +214,7 @@ private fun DirectionRow(dirs: List<LineDir>, selectedIndex: Int?, content: Colo
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         val slot = if (scrolls) Modifier.width(120.dp) else Modifier.weight(1f)
-        dirs.forEach { dir ->
+        dirs.sortedBy { it.label() }.forEach { dir ->
             DirectionButton(dir.label(), dir.headsign, selectedIndex == dir.index, content, slot) { onSelect(dir.index) }
         }
         DirectionButton(if (scrolls) "Todos" else "Ambos", "", selectedIndex == null, content, slot) { onSelect(null) }

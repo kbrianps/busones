@@ -3,6 +3,7 @@
  */
 (function (root, factory) {
   const api = factory();
+  api.VERSION = 'busones-0.3.2';
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.BusonesCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {

@@ -128,4 +128,9 @@ const routeDirs = (choice) => C.overviewRoutes(routeLive, ['474'], [{ line: '312
 assert.deepEqual(routeDirs({}), ['312volta', '474ida', '474volta']);
 assert.deepEqual(routeDirs({ 474: 0 }), ['312volta', '474ida']);
 
-console.log('core web: 8 grupos de testes OK');
+const release = require('node:fs').readFileSync(`${__dirname}/sw.js`, 'utf8').match(/VERSION = '([^']+)'/)[1];
+for (const file of ['index.html', 'style.css', 'app.js', 'core.js']) {
+  assert.ok(require('node:fs').readFileSync(`${__dirname}/${file}`, 'utf8').includes(`busones-${release}`), `${file} sem a versão ${release}`);
+}
+
+console.log('core web: 9 grupos de testes OK');

@@ -1,15 +1,31 @@
 /* Busones PWA: cache do shell e dos dados estáticos; /api/its sempre da rede. */
-const CACHE = 'busones-shell-v5';
+const VERSION = '0.3.2';
+const CACHE = `busones-shell-${VERSION}`;
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'core.js'];
 const PRECACHE = [
-  './', 'index.html', 'style.css', 'app.js', 'core.js', 'manifest.webmanifest', 'favicon.svg',
+  'manifest.webmanifest', 'favicon.svg',
   'icons/icon-192.png', 'icons/icon-512.png',
   'vendor/maplibre/maplibre-gl.js',
   'assets/map-style.json', 'assets/gtfs/lines.json',
 ];
 
+async function installShell() {
+  const files = await Promise.all(SHELL.map(async (path) => {
+    const res = await fetch(path, { cache: 'reload' });
+    if (!res.ok || !(await res.clone().text()).includes(`busones-${VERSION}`)) throw new Error(`stale ${path}`);
+    return [path, res];
+  }));
+  const cache = await caches.open(CACHE);
+  await cache.addAll(PRECACHE);
+  await Promise.all(files.map(([path, res]) => cache.put(path, res)));
+  await self.skipWaiting();
+}
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
+  event.waitUntil(installShell());
 });
+
+const SHELL_URLS = SHELL.map((path) => new URL(path, self.location).pathname);
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
@@ -28,8 +44,9 @@ self.addEventListener('fetch', (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const cached = await cache.match(req, { ignoreSearch: url.pathname === '/' });
+    if (cached && SHELL_URLS.includes(url.pathname)) return cached;
     if (cached) {
-      // Atualiza em segundo plano (stale-while-revalidate) para HTML/JS/CSS e GTFS.
+      // Atualiza em segundo plano (stale-while-revalidate) para os dados do GTFS.
       event.waitUntil(
         fetch(req).then((res) => { if (res && res.ok) cache.put(req, res.clone()); }).catch(() => {})
       );

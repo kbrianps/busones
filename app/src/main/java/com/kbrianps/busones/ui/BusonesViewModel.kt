@@ -112,6 +112,11 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(query = "", suggestions = emptyList()) }
     }
 
+    fun searchLine(code: String) {
+        selectLine(code)
+        if (code !in _state.value.favorites) toggleFavorite(code)
+    }
+
     fun selectLine(code: String, busId: String? = null) {
         // Códigos de linha do Rio são só letras e dígitos (até 7). Sanitizar
         // também evita path traversal no deep link exportado.
@@ -383,7 +388,7 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
             notice = "Você pode fixar até ${_state.value.maxFavorites} linhas."
         } else {
             next = current + target
-            if (next.size == 1) notice = "Linha $target fixada. Fixe outras para ver todas juntas no mapa."
+            if (next.size == 1) notice = "Linha $target fixada. Busque outras para ver todas juntas no mapa."
         }
         _state.update { it.copy(favorites = next, notice = notice) }
         if (next != current) {

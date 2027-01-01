@@ -86,7 +86,6 @@ import com.kbrianps.busones.ui.BusonesViewModel
 import com.kbrianps.busones.ui.Overlay
 import com.kbrianps.busones.ui.components.BusMap
 import com.kbrianps.busones.ui.components.LineBadge
-import com.kbrianps.busones.ui.components.PinButton
 import com.kbrianps.busones.ui.components.SheetShape
 import com.kbrianps.busones.ui.components.busPlace
 import com.kbrianps.busones.ui.theme.BusonesTheme
@@ -231,16 +230,15 @@ fun BusonesApp(vm: BusonesViewModel) {
                     query = state.query,
                     onQueryChange = vm::onQueryChange,
                     onClear = vm::clearQuery,
-                    onSearchSubmit = { state.suggestions.firstOrNull()?.let { vm.selectLine(it.code) } },
+                    onSearchSubmit = { state.suggestions.firstOrNull()?.let { vm.searchLine(it.code) } },
                 )
                 if (state.query.isNotBlank()) {
                     SuggestionsCard(
                         state = state,
                         onSelect = {
                             focusManager.clearFocus()
-                            vm.selectLine(it)
+                            vm.searchLine(it)
                         },
-                        onFavorite = { vm.toggleFavorite(it) },
                         modifier = Modifier.padding(top = 8.dp),
                     )
                 }
@@ -391,7 +389,6 @@ private fun SearchBar(
 private fun SuggestionsCard(
     state: BusonesUiState,
     onSelect: (String) -> Unit,
-    onFavorite: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -424,9 +421,7 @@ private fun SuggestionsCard(
                     SearchRow(
                         line = line,
                         colors = state.lineColors(line.code, line.colorArgb, line.textColorArgb),
-                        favorite = line.code in state.favorites,
                         onSelect = { onSelect(line.code) },
-                        onFavorite = { onFavorite(line.code) },
                     )
                 }
             }
@@ -438,15 +433,14 @@ private fun SuggestionsCard(
 private fun SearchRow(
     line: LineSummary,
     colors: Pair<Color, Color>,
-    favorite: Boolean,
     onSelect: () -> Unit,
-    onFavorite: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 50.dp)
             .clickable(onClick = onSelect)
-            .padding(start = 12.dp, end = 4.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LineBadge(
@@ -465,7 +459,6 @@ private fun SearchRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        PinButton(pinned = favorite, what = "linha ${line.code}", onClick = onFavorite)
     }
 }
 
@@ -630,7 +623,7 @@ private fun FocusCard(state: BusonesUiState, vm: BusonesViewModel, modifier: Mod
                         .then(if (scrolls) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
                 ) {
                     val slot = if (scrolls) Modifier.width(80.dp) else Modifier.weight(1f)
-                    dirs.forEach { dir ->
+                    dirs.sortedBy { it.label() }.forEach { dir ->
                         DirOption(dir.label(), state.selectedDirIndex == dir.index, accent, slot) { vm.selectDir(dir.index) }
                     }
                     DirOption(if (scrolls) "Todos" else "Ambos", state.selectedDirIndex == null, accent, slot) { vm.selectDir(null) }
@@ -696,7 +689,7 @@ private fun Welcome(maxLines: Int, onLocate: () -> Unit) {
     ) {
         Text("Suas linhas, juntas no mapa", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
         Text(
-            text = "Busque uma linha e toque no alfinete para fixar. Dá para acompanhar até $maxLines de uma vez.",
+            text = "Busque uma linha e ela fica no mapa. Dá para acompanhar até $maxLines de uma vez.",
             fontSize = 15.sp,
             lineHeight = 21.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

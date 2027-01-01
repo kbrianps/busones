@@ -5,7 +5,8 @@
   'use strict';
 
   const C = window.BusonesCore;
-  const APP_VERSION = '0.3.1';
+  const APP_VERSION = '0.3.2';
+  document.documentElement.dataset.app = 'busones-0.3.2';
   const MAX_FAV = 9;
   const MAX_PINNED_BUSES = 3;
   const NEARBY_RADIUS_M = 700;
@@ -135,7 +136,7 @@
       return;
     } else {
       state.favorites.push(code);
-      if (state.favorites.length === 1) setNotice(`Linha ${code} fixada. Fixe outras para ver todas juntas no mapa.`);
+      if (state.favorites.length === 1) setNotice(`Linha ${code} fixada. Busque outras para ver todas juntas no mapa.`);
     }
     try { localStorage.setItem('busones.favorites', JSON.stringify(state.favorites)); } catch (_) {}
     pinsChanged();
@@ -298,6 +299,11 @@
       const m = /^#linha=(.+)$/.exec(window.location.hash);
       return m ? decodeURIComponent(m[1]) : null;
     } catch (_) { return null; }
+  }
+
+  function searchLine(code) {
+    selectLine(code);
+    if (!state.favorites.includes(code)) toggleFavorite(code);
   }
 
   async function selectLine(code, busId = null) {
@@ -845,12 +851,10 @@
         suggestions.innerHTML = `<p class="message">Nenhuma linha com “${esc(state.query)}”. Tente o número ou um bairro do trajeto.</p>`;
       } else {
         suggestions.innerHTML = state.suggestions.map((line) => {
-          const fav = state.favorites.includes(line.code);
           return `<div class="suggestion">
-            <button class="suggestion-main" type="button" data-action="select-line" data-code="${esc(line.code)}">
+            <button class="suggestion-main" type="button" data-action="search-line" data-code="${esc(line.code)}">
               ${summaryBadge(line.code)}<span class="name">${esc(line.name)}</span>
             </button>
-            ${pinButton(fav, 'toggle-fav', `data-code="${esc(line.code)}"`, `linha ${line.code}`)}
           </div>`;
         }).join('');
       }
@@ -867,6 +871,10 @@
       notice.hidden = true;
       notice.innerHTML = '';
     }
+  }
+
+  function orderedDirs(dirs) {
+    return dirs.map((dir, index) => ({ dir, index, label: C.directionLabel(dir) })).sort((a, b) => a.label.localeCompare(b.label));
   }
 
   function busPlace(b) {
@@ -920,7 +928,7 @@
     const pinAction = pinnedFocus ? `data-action="toggle-bus-pin" data-id="${esc(state.selectedBusId)}"` : 'data-action="toggle-fav"';
     card.style.setProperty('--accent', lineColors(state.selectedCode).color);
     card.innerHTML = `<p><strong>${esc(title)}</strong>${where ? `<small>${esc(where)}</small>` : ''}</p>
-      ${dirs.length > 1 && !pinnedFocus ? `<div class="focus-dirs" role="group" aria-label="Sentido">${dirs.map((dir, index) => option(index, C.directionLabel(dir))).join('')}${option(null, dirs.length === 2 ? 'Ambos' : 'Todos')}</div>` : ''}
+      ${dirs.length > 1 && !pinnedFocus ? `<div class="focus-dirs" role="group" aria-label="Sentido">${orderedDirs(dirs).map(({ index, label }) => option(index, label)).join('')}${option(null, dirs.length === 2 ? 'Ambos' : 'Todos')}</div>` : ''}
       <div class="focus-actions">
         <button class="open-details" type="button" data-action="show-details"${line ? '' : ' disabled'}>Detalhes</button>
         <button type="button" ${pinAction} data-code="${esc(state.selectedCode)}"${saved ? ' data-leave' : ''}>${saved ? 'Remover' : 'Fixar'}</button>
@@ -963,7 +971,7 @@
       return `<button class="dir${on ? ' selected' : ''}" type="button" data-action="select-dir" data-index="${index == null ? '' : index}" aria-pressed="${on}"><strong>${label}</strong>${place ? `<small>${esc(place)}</small>` : ''}</button>`;
     };
     const chips = line.dirs.length > 1 ? `<div class="dirs">
-      ${line.dirs.map((dir, index) => dirButton(index, C.directionLabel(dir), dir.headsign)).join('')}
+      ${orderedDirs(line.dirs).map(({ dir, index, label }) => dirButton(index, label, dir.headsign)).join('')}
       ${dirButton(null, line.dirs.length === 2 ? 'Ambos' : 'Todos', '')}
     </div>` : '';
 
@@ -1209,10 +1217,10 @@
   /* ---------- eventos ---------- */
   function submitSearch() {
     if (state.suggestions.length) {
-      selectLine(state.suggestions[0].code);
+      searchLine(state.suggestions[0].code);
     } else if (state.query.trim()) {
       const exact = state.catalog.find((l) => l.code.toLowerCase() === state.query.trim().toLowerCase());
-      if (exact) selectLine(exact.code);
+      if (exact) searchLine(exact.code);
     }
   }
 
@@ -1245,6 +1253,7 @@
           e.preventDefault();
           selectLine(code);
           break;
+        case 'search-line': searchLine(code); break;
         case 'toggle-fav':
           e.preventDefault();
           e.stopPropagation();
