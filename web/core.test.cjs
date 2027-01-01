@@ -95,17 +95,22 @@ assert.deepEqual(C.togglePinnedBus(pinned, '474', 'A1', 2), []);
 assert.equal(C.togglePinnedBus([...pinned, { line: '312', id: 'B1' }], '908', 'C1', 2), null);
 assert.deepEqual(C.watchedLines(['474', '312'], pinned), ['474', '312']);
 assert.deepEqual(C.watchedLines(['312'], pinned), ['312', '474']);
+const ends = [{ headsign: 'Centro' }, { headsign: 'Bairro' }];
 const live = new Map([
-  ['474', { line: { code: '474' }, buses: [{ id: 'A1', fixAtMs: now }, { id: 'A2', fixAtMs: now }] }],
-  ['312', { line: { code: '312' }, buses: [{ id: 'B1', fixAtMs: now }, { id: 'B2', fixAtMs: old }] }],
+  ['474', { line: { code: '474', dirs: ends }, buses: [{ id: 'A1', fixAtMs: now }, { id: 'A2', fixAtMs: now }] }],
+  ['312', { line: { code: '312', dirs: ends }, buses: [{ id: 'B1', fixAtMs: now }, { id: 'B2', fixAtMs: old }] }],
 ]);
 const overview = C.overviewBuses(live, ['312'], pinned, {}, now);
 assert.deepEqual(overview.map((o) => [o.line.code, o.bus.id, o.pinned]), [['312', 'B1', false], ['474', 'A1', true]]);
-live.set('312', { line: { code: '312' }, buses: [{ id: 'B1', dirIndex: 0, fixAtMs: now }, { id: 'B3', dirIndex: 1, fixAtMs: now }] });
+live.set('312', { line: { code: '312', dirs: ends }, buses: [{ id: 'B1', dirIndex: 0, fixAtMs: now }, { id: 'B3', dirIndex: 1, fixAtMs: now }] });
 live.get('474').buses[0].dirIndex = 1;
 const onlyBack = C.overviewBuses(live, ['312', '474'], pinned, { 312: 1, 474: 0 }, now);
 assert.deepEqual(onlyBack.map((o) => o.bus.id), ['B3', 'A1', 'A2']);
-assert.deepEqual([{ dirId: 0 }, { dirId: 1 }, { dirId: 0, circular: true }].map(C.directionLabel), ['Ida', 'Volta', 'Circular']);
+const brt = { dirs: ['Terminal Gentileza', 'Penha', 'Penha', 'Terminal Gentileza'].map((headsign) => ({ headsign })) };
+assert.deepEqual(C.destinations(brt), [{ index: 0, name: 'Term. Gentileza' }, { index: 1, name: 'Penha' }]);
+assert.deepEqual([0, 1, 2, 3, null].map((i) => C.goesTo(brt, i, 1)), [false, true, true, false, true]);
+assert.equal(C.goesTo(brt, 0, null), true);
+assert.deepEqual(C.destinations({ dirs: [{ headsign: 'Méier', circular: true }] }), [{ index: 0, name: 'Circular' }]);
 
 const east = C.buildGeometry([{ lat: -22.90, lon: -43.20 }, { lat: -22.90, lon: -43.19 }, { lat: -22.89, lon: -43.19 }]);
 assert.ok(Math.abs(C.headingAlong(east, 300) - 90) < 1);

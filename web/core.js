@@ -3,7 +3,7 @@
  */
 (function (root, factory) {
   const api = factory();
-  api.VERSION = 'busones-0.3.2';
+  api.VERSION = 'busones-0.4.0';
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.BusonesCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
@@ -406,20 +406,30 @@
       if (!entry) continue;
       const pinnedDirs = entry.buses.filter((bus) => isBusPinned(pinnedBuses, bus.id)).map((bus) => bus.dirIndex);
       entry.line.dirs.forEach((dir, index) => {
-        const chosen = favorites.includes(code) && (dirChoice[code] == null || dirChoice[code] === index);
+        const chosen = favorites.includes(code) && (goesTo(entry.line, index, dirChoice[code]));
         if (chosen || pinnedDirs.includes(index)) out.push({ line: entry.line, dir });
       });
     }
     return out;
   }
 
-  function busInDirection(bus, dirIndex) {
-    return dirIndex == null || bus.dirIndex == null || bus.dirIndex === dirIndex;
+  function destinationName(dir) {
+    return dir.circular ? 'Circular' : String(dir.headsign || '').trim().replace(/^Terminal /, 'Term. ');
   }
 
-  function directionLabel(dir) {
-    if (dir.circular) return 'Circular';
-    return dir.dirId === 1 ? 'Volta' : 'Ida';
+  function destinations(line) {
+    const out = [];
+    line.dirs.forEach((dir, index) => {
+      const name = destinationName(dir);
+      if (name && !out.some((d) => d.name === name)) out.push({ index, name });
+    });
+    return out;
+  }
+
+  function goesTo(line, dirIndex, chosen) {
+    if (chosen == null || dirIndex == null || dirIndex === chosen || !line.dirs[chosen]) return true;
+    const name = destinationName(line.dirs[chosen]);
+    return name !== '' && destinationName(line.dirs[dirIndex]) === name;
   }
 
   function overviewBuses(live, favorites, pinnedBuses, dirChoice, nowMs, maxAgeMs = MAX_FIX_AGE_MS) {
@@ -430,7 +440,7 @@
       for (const bus of entry.buses) {
         if (nowMs - bus.fixAtMs > maxAgeMs) continue;
         const pinned = isBusPinned(pinnedBuses, bus.id);
-        if (pinned || (favorites.includes(code) && busInDirection(bus, dirChoice[code]))) out.push({ line: entry.line, bus, pinned });
+        if (pinned || (favorites.includes(code) && goesTo(entry.line, bus.dirIndex, dirChoice[code]))) out.push({ line: entry.line, bus, pinned });
       }
     }
     return out;
@@ -445,12 +455,13 @@
     isBusPinned,
     togglePinnedBus,
     overviewBuses,
-    busInDirection,
+    goesTo,
+    destinations,
     LINE_PALETTE,
     isReddish,
     assignColors,
     headingAlong,
-    directionLabel,
+    destinationName,
     decodePolyline,
     haversineM,
     buildGeometry,

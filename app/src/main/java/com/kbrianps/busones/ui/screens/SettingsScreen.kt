@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kbrianps.busones.BuildConfig
 import com.kbrianps.busones.R
+import com.kbrianps.busones.ui.theme.ActionBlue
 
 @Composable
 fun SettingsScreen(
@@ -147,7 +148,12 @@ private fun OptionRow(title: String, detail: String, checked: Boolean, onChange:
         Switch(
             checked = checked,
             onCheckedChange = null,
-            colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF0B8A3E)),
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = ActionBlue,
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = Color(0xFF8A949B),
+                uncheckedBorderColor = Color(0xFF8A949B),
+            ),
         )
     }
 }

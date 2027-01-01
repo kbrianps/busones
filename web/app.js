@@ -5,8 +5,8 @@
   'use strict';
 
   const C = window.BusonesCore;
-  const APP_VERSION = '0.3.2';
-  document.documentElement.dataset.app = 'busones-0.3.2';
+  const APP_VERSION = '0.4.0';
+  document.documentElement.dataset.app = 'busones-0.4.0';
   const MAX_FAV = 9;
   const MAX_PINNED_BUSES = 3;
   const NEARBY_RADIUS_M = 700;
@@ -349,7 +349,7 @@
     const bus = busId ? state.buses.find((b) => b.id === busId) : null;
     if (bus) {
       state.selectedBusId = bus.id;
-      if (!C.busInDirection(bus, state.selectedDirIndex)) state.selectedDirIndex = null;
+      if (!C.goesTo(line, bus.dirIndex, state.selectedDirIndex)) state.selectedDirIndex = null;
     }
     render();
     if (bus) focusBus(bus); else fitLine(line, state.selectedDirIndex);
@@ -733,11 +733,9 @@
   function visibleArea() {
     const wide = window.innerWidth >= 900;
     const sheet = Array.from(document.querySelectorAll('.sheet')).find((el) => !el.hidden);
-    const card = $('#focus-card');
-    const cardHeight = card.hidden ? 0 : card.offsetHeight + 12;
     const top = $('#searchbar').hidden || wide ? 32 : $('#searchbar').getBoundingClientRect().bottom + 24;
-    if (wide) return { top, bottom: 32, left: sheet ? 456 : card.hidden ? 120 : 420, right: 40 };
-    return { top, bottom: (sheet ? sheet.offsetHeight : cardHeight) + 40, left: $('#rail').hidden ? 28 : 96, right: 28 };
+    if (wide) return { top, bottom: 32, left: sheet ? 456 : 130, right: 40 };
+    return { top, bottom: (sheet ? sheet.offsetHeight : 0) + 40, left: $('#rail').hidden ? 28 : 106, right: 28 };
   }
 
   function fitPoints(points, padding) {
@@ -777,8 +775,7 @@
   }
 
   function fitLine(line, dirIndex) {
-    const dir = dirIndex != null ? line.dirs[dirIndex] : null;
-    const points = dir ? dir.geometry.points : line.dirs.flatMap((d) => d.geometry.points);
+    const points = line.dirs.filter((_, index) => C.goesTo(line, index, dirIndex)).flatMap((d) => d.geometry.points);
     const area = visibleArea();
     if (window.innerWidth < 900 && state.details) area.bottom = Math.min(window.innerHeight * 0.64, 620) + 20;
     fitPoints(points, area);
@@ -787,7 +784,7 @@
   function shownDirs() {
     const line = state.selectedLine;
     if (!line) return [];
-    return state.selectedDirIndex == null ? line.dirs : [line.dirs[state.selectedDirIndex]];
+    return line.dirs.filter((_, index) => C.goesTo(line, index, state.selectedDirIndex));
   }
 
   function renderUser() {
@@ -806,7 +803,7 @@
     const serverNow = Date.now() + state.serverOffsetMs;
     const items = line
       ? state.buses
-        .filter((b) => serverNow - b.fixAtMs <= C.MAX_FIX_AGE_MS && C.busInDirection(b, state.selectedDirIndex))
+        .filter((b) => serverNow - b.fixAtMs <= C.MAX_FIX_AGE_MS && C.goesTo(state.selectedLine, b.dirIndex, state.selectedDirIndex))
         .map((bus) => ({ line, bus, pinned: C.isBusPinned(state.pinnedBuses, bus.id) }))
       : state.overlay === 'line' ? [] : overviewItems();
     const routes = line
@@ -873,13 +870,23 @@
     }
   }
 
-  function orderedDirs(dirs) {
-    return dirs.map((dir, index) => ({ dir, index, label: C.directionLabel(dir) })).sort((a, b) => a.label.localeCompare(b.label));
+  function destinationPicker(line) {
+    const options = C.destinations(line);
+    if (!options.length) return '';
+    if (options.length === 1) return `<p class="picker"><span>${line.dirs[0].circular ? 'Circular' : `Indo para ${esc(options[0].name)}`}</span></p>`;
+    const chosen = state.selectedDirIndex;
+    const width = Math.min(window.innerWidth, 440) - 48 - 76;
+    const stacked = options.some(({ name }) => name.length * 8 + 20 > width / options.length);
+    const option = (index, name, on) => `<button type="button" data-action="select-dir" data-index="${index == null ? '' : index}" aria-pressed="${on}">${esc(name)}</button>`;
+    return `<div class="picker" role="group" aria-label="Indo para">
+      <span>Indo para</span>
+      <div class="segments${stacked ? ' stacked' : ''}">${options.map(({ index, name }) => option(index, name, chosen != null && C.goesTo(line, index, chosen))).join('')}${option(null, options.length === 2 ? 'Ambos' : 'Todos', chosen == null)}</div>
+    </div>`;
   }
 
   function busPlace(b) {
     if (b.nextStop) return `A ${formatDistance(b.distanceToNextStopM || 0)} de ${b.nextStop.name}`;
-    return b.dirIndex == null ? 'Sentido ainda não confirmado' : 'Fora do trajeto';
+    return b.dirIndex == null ? 'Destino ainda não confirmado' : 'Fora do trajeto';
   }
 
   function renderHome() {
@@ -896,7 +903,7 @@
     const pinnedFocus = focused && state.pinnedBuses.some((pin) => pin.line === state.selectedCode && pin.id === state.selectedBusId);
     const chip = (code, action, attrs, label, pinned, active) => {
       const { color, text } = lineColors(code);
-      return `<button class="rail-chip${sizeClass(code)}" type="button" data-action="${active ? 'close-line' : action}" data-code="${esc(code)}" ${attrs} aria-label="${esc(label)}"${active ? ' aria-pressed="true"' : ''} style="background:${color};color:${text}">${pinned ? icon('pushpin') : ''}${esc(code)}</button>`;
+      return `<button class="rail-chip${sizeClass(code)}" type="button" data-action="${active ? 'close-line' : action}" data-code="${esc(code)}" ${attrs} aria-label="${esc(label)}"${active ? ' aria-pressed="true"' : ''} style="--c:${color};--t:${text}">${pinned ? icon('pushpin') : '<i></i>'}${esc(code)}</button>`;
     };
     const serverNow = Date.now() + state.serverOffsetMs;
     const pinnedChip = (pin) => {
@@ -910,6 +917,9 @@
       + state.favorites.map(lineChip).join('')
       + (loose ? lineChip(state.selectedCode) : '');
     if (focused) renderFocusCard(pinnedFocus);
+    const active = focused ? rail.querySelector('[aria-pressed="true"]') : null;
+    if (active && rail.dataset.shown !== state.selectedCode) active.scrollIntoView({ block: 'nearest' });
+    rail.dataset.shown = active ? state.selectedCode : '';
   }
 
   function renderFocusCard(pinnedFocus) {
@@ -918,30 +928,27 @@
     const bus = state.buses.find((b) => b.id === state.selectedBusId);
     const dirs = line ? line.dirs : [];
     const headsign = (index) => (dirs[index] && dirs[index].headsign ? `Para ${dirs[index].headsign}` : '');
-    const title = !line ? 'Abrindo a linha…' : (bus ? headsign(bus.dirIndex) : headsign(state.selectedDirIndex)) || line.name || `Linha ${line.code}`;
+    const title = !line ? 'Abrindo a linha…' : (bus && headsign(bus.dirIndex)) || line.name || `Linha ${line.code}`;
     const where = state.error ? 'Sem atualização agora' : bus ? busPlace(bus) : pinnedFocus ? 'Sem sinal agora' : '';
-    const option = (index, label) => {
-      const on = state.selectedDirIndex === index;
-      return `<button type="button" data-action="select-dir" data-index="${index == null ? '' : index}" aria-pressed="${on}">${label}</button>`;
-    };
     const saved = pinnedFocus || state.favorites.includes(state.selectedCode);
     const pinAction = pinnedFocus ? `data-action="toggle-bus-pin" data-id="${esc(state.selectedBusId)}"` : 'data-action="toggle-fav"';
-    card.style.setProperty('--accent', lineColors(state.selectedCode).color);
-    card.innerHTML = `<p><strong>${esc(title)}</strong>${where ? `<small>${esc(where)}</small>` : ''}</p>
-      ${dirs.length > 1 && !pinnedFocus ? `<div class="focus-dirs" role="group" aria-label="Sentido">${orderedDirs(dirs).map(({ index, label }) => option(index, label)).join('')}${option(null, dirs.length === 2 ? 'Ambos' : 'Todos')}</div>` : ''}
-      <div class="focus-actions">
-        <button class="open-details" type="button" data-action="show-details"${line ? '' : ' disabled'}>Detalhes</button>
-        <button type="button" ${pinAction} data-code="${esc(state.selectedCode)}"${saved ? ' data-leave' : ''}>${saved ? 'Remover' : 'Fixar'}</button>
-      </div>`;
+    card.innerHTML = `<div class="sheet-head">
+        <h2>${esc(title)}${where ? `<small>${esc(where)}</small>` : ''}</h2>
+        <button class="round" type="button" data-action="show-details" aria-label="Ver ônibus e paradas"${line ? '' : ' disabled'}>${icon('list')}</button>
+        <button class="round" type="button" ${pinAction} data-code="${esc(state.selectedCode)}"${saved ? ' data-leave' : ''} aria-label="${saved ? 'Remover' : 'Fixar'}">${icon(saved ? 'trash' : 'pushpin-empty')}</button>
+      </div>
+      ${line && !pinnedFocus ? destinationPicker(line) : ''}`;
   }
 
   function applyInsets() {
+    const wide = window.innerWidth >= 900;
     const sheet = Array.from(document.querySelectorAll('.sheet')).find((el) => !el.hidden);
-    const covered = sheet && window.innerWidth < 900 ? sheet.offsetHeight : 0;
-    const card = $('#focus-card');
-    const lifted = !card.hidden && window.innerWidth < 900 ? card.offsetHeight + 12 : 0;
-    $('#locate').style.bottom = `calc(env(safe-area-inset-bottom) + ${covered + lifted + 26}px)`;
-    $('#credits').style.bottom = covered + 6 + 'px';
+    const covered = sheet && !wide ? sheet.offsetHeight : 0;
+    const card = sheet && sheet.id === 'focus-card' ? sheet.offsetHeight : 0;
+    document.body.style.setProperty('--covered', `${covered}px`);
+    document.body.style.setProperty('--card', `${card}px`);
+    const active = card ? $('#rail [aria-pressed="true"]') : null;
+    if (active) active.scrollIntoView({ block: 'nearest' });
   }
 
   function renderLineSheet() {
@@ -964,17 +971,8 @@
     const showsBoth = shown.length > 1;
     const serverNow = Date.now() + state.serverOffsetMs;
     const liveBuses = state.buses.filter((b) => serverNow - b.fixAtMs <= C.MAX_FIX_AGE_MS);
-    const dirBuses = liveBuses.filter((b) => C.busInDirection(b, state.selectedDirIndex));
+    const dirBuses = liveBuses.filter((b) => C.goesTo(line, b.dirIndex, state.selectedDirIndex));
     const fav = state.favorites.includes(line.code);
-    const dirButton = (index, label, place) => {
-      const on = state.selectedDirIndex === index;
-      return `<button class="dir${on ? ' selected' : ''}" type="button" data-action="select-dir" data-index="${index == null ? '' : index}" aria-pressed="${on}"><strong>${label}</strong>${place ? `<small>${esc(place)}</small>` : ''}</button>`;
-    };
-    const chips = line.dirs.length > 1 ? `<div class="dirs">
-      ${orderedDirs(line.dirs).map(({ dir, index, label }) => dirButton(index, label, dir.headsign)).join('')}
-      ${dirButton(null, line.dirs.length === 2 ? 'Ambos' : 'Todos', '')}
-    </div>` : '';
-
     const errorHtml = state.error
       ? `<div class="error-banner"><span>${esc(state.error)}</span><button class="icon-btn" type="button" data-action="clear-error" aria-label="Fechar aviso">${icon('close')}</button></div>`
       : '';
@@ -988,7 +986,7 @@
     let content;
     if (state.lineTab === 0) {
       if (!dirBuses.length) {
-        content = `<p class="message">${state.fetching ? 'Procurando ônibus na rua…' : `Nenhum ônibus ${showsBoth ? 'desta linha' : 'deste sentido'} está transmitindo agora.`}</p>`;
+        content = `<p class="message">${state.fetching ? 'Procurando ônibus na rua…' : `Nenhum ônibus ${showsBoth ? 'desta linha' : 'para esse destino'} está transmitindo agora.`}</p>`;
       } else {
         content = `<div class="scroll list">${dirBuses.map((b) => {
           const pinned = C.isBusPinned(state.pinnedBuses, b.id);
@@ -1006,7 +1004,7 @@
         }).join('')}</div>`;
       }
     } else if (!shown.some((dir) => dir.stops.length)) {
-      content = '<p class="message">Sem paradas cadastradas para este sentido.</p>';
+      content = '<p class="message">Sem paradas cadastradas para esse destino.</p>';
     } else {
       const stopDir = shown.find((dir) => dir.stops.some((s) => s.id === state.selectedStopId));
       let arrivalsHtml = '';
@@ -1024,22 +1022,20 @@
             : '<p>Nenhum ônibus vindo para esta parada agora.</p>'
         }</div>`;
       }
-      const stopList = (dir) => `${showsBoth ? `<h3 class="stops-head">${C.directionLabel(dir)} para ${esc(dir.headsign)}</h3>` : ''}<div class="stops">${dir.stops.map((stop) => `<button class="row stop-row${stop.id === state.selectedStopId ? ' selected' : ''}" type="button" data-action="select-stop" data-id="${esc(stop.id)}">
+      const stopList = (dir) => `${showsBoth ? `<h3 class="stops-head">${dir.circular ? 'Circular' : `Para ${esc(dir.headsign)}`}</h3>` : ''}<div class="stops">${dir.stops.map((stop) => `<button class="row stop-row${stop.id === state.selectedStopId ? ' selected' : ''}" type="button" data-action="select-stop" data-id="${esc(stop.id)}">
           <span class="row-main"><span class="row-title">${esc(stop.name)}</span>${stop.note ? `<span class="row-sub">${esc(stop.note)}</span>` : ''}</span>
           <span class="dist">${formatDistance(stop.distM)}</span>
         </button>`).join('')}</div>`;
       content = `${arrivalsHtml}<div class="scroll list" style="--c:${color}">${shown.map(stopList).join('')}</div>`;
     }
 
-    sheet.innerHTML = `<div class="band" style="background:${color};color:${text}">
-        <div class="band-row">
-          <span class="band-code${sizeClass(line.code)}">${esc(line.code)}</span>
-          <h2>${esc(line.name || `Linha ${line.code}`)}</h2>
-          ${pinButton(fav, 'toggle-fav', `data-code="${esc(line.code)}"`, `linha ${line.code}`)}
-          <button class="icon-btn" type="button" data-action="hide-details" aria-label="Fechar detalhes">${icon('close')}</button>
-        </div>
-        ${chips}
+    sheet.innerHTML = `<div class="sheet-head">
+        ${badge(line.code, color, text)}
+        <h2>${esc(line.name || `Linha ${line.code}`)}</h2>
+        <button class="round" type="button" data-action="toggle-fav" data-code="${esc(line.code)}" aria-pressed="${fav}" aria-label="${fav ? 'Soltar' : 'Fixar'} linha ${esc(line.code)}">${icon(fav ? 'pushpin' : 'pushpin-empty')}</button>
+        <button class="round" type="button" data-action="hide-details" aria-label="Fechar detalhes">${icon('close')}</button>
       </div>
+      ${destinationPicker(line)}
       ${tabs}
       ${errorHtml}
       ${content}`;
@@ -1075,9 +1071,9 @@
         </div>`;
       }).join('')}</div>`;
     }
-    sheet.innerHTML = `<div class="plain-head">
-        <div><h2>Perto de você</h2><p>Pontos em até 700 m</p></div>
-        <button class="icon-btn" type="button" data-action="close-nearby" aria-label="Fechar">${icon('close')}</button>
+    sheet.innerHTML = `<div class="sheet-head">
+        <h2>Perto de você<small>Pontos em até 700 m</small></h2>
+        <button class="round" type="button" data-action="close-nearby" aria-label="Fechar">${icon('close')}</button>
       </div>
       ${body}`;
   }
@@ -1324,7 +1320,6 @@
     wire();
     window.addEventListener('resize', applyInsets);
     const observer = new ResizeObserver(applyInsets);
-    observer.observe($('#focus-card'));
     document.querySelectorAll('.sheet').forEach((el) => observer.observe(el));
     setInterval(updateAges, 1000);
     render();

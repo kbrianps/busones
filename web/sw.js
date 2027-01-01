@@ -1,5 +1,5 @@
 /* Busones PWA: cache do shell e dos dados estáticos; /api/its sempre da rede. */
-const VERSION = '0.3.2';
+const VERSION = '0.4.0';
 const CACHE = `busones-shell-${VERSION}`;
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'core.js'];
 const PRECACHE = [

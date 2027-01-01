@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -24,7 +25,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kbrianps.busones.core.data.MapBus
-import com.kbrianps.busones.core.data.inDirection
+import com.kbrianps.busones.core.data.goesTo
 import com.kbrianps.busones.core.model.Bus
 import com.kbrianps.busones.core.model.LineDetail
 import com.kbrianps.busones.core.model.LineDir
@@ -80,6 +81,7 @@ fun BusMap(
 ) {
     val context = LocalContext.current
     val latestOnBusTap by rememberUpdatedState(onBusTap)
+    val latestCoveredBottomPx by rememberUpdatedState(coveredBottomPx)
     val latestOnEmptyTap by rememberUpdatedState(onEmptyTap)
     var ready by remember { mutableStateOf<ReadyMap?>(null) }
     val mapView = remember {
@@ -104,6 +106,7 @@ fun BusMap(
         var disposed = false
         mapView.getMapAsync { map ->
             if (disposed) return@getMapAsync
+            mapView.isFocusable = false
             setUpMap(map, context, { line, id -> latestOnBusTap(line, id) }, { latestOnEmptyTap() })
             val json = context.assets.open("map-style.json").bufferedReader().use { it.readText() }
             map.setStyle(Style.Builder().fromJson(json)) { style ->
@@ -125,7 +128,7 @@ fun BusMap(
     LaunchedEffect(ready, colorKey, overview, pinnedBusIds, selectedLine, selectedDirIndex, buses, selectedBusId, silentIds, showNumbers) {
         val style = ready?.style ?: return@LaunchedEffect
         val shown = if (selectedLine == null) overview else buses
-            .filter { it.inDirection(selectedDirIndex) }
+            .filter { selectedLine?.goesTo(it.dirIndex, selectedDirIndex) != false }
             .map { MapBus(selectedLine, it, it.id in pinnedBusIds) }
         renderBuses(style, context, shown, selectedBusId, silentIds, showNumbers, colorOf)
     }
@@ -146,11 +149,11 @@ fun BusMap(
         val d = context.resources.displayMetrics.density
         when (cmd.kind) {
             MapCommand.Kind.FIT_LINE -> {
+                repeat(3) { withFrameNanos { } }
                 val line = selectedLine ?: return@LaunchedEffect
-                val dir = cmd.dirIndex?.let { line.dirs.getOrNull(it) }
-                val pts = if (dir != null) dir.geometry.points else line.dirs.flatMap { it.geometry.points }
+                val pts = line.dirs.filter { line.goesTo(it.index, cmd.dirIndex) }.flatMap { it.geometry.points }
                 if (sheetOpen) map.fit(pts, topPx = 60 * d, bottomPx = mapView.height * 0.58f, sidePx = 28 * d)
-                else map.fit(pts, topPx = 130 * d, bottomPx = 90 * d + coveredBottomPx, sidePx = 36 * d, leftPx = 100 * d)
+                else map.fit(pts, topPx = 130 * d, bottomPx = 90 * d + latestCoveredBottomPx, sidePx = 36 * d, leftPx = 100 * d)
             }
             MapCommand.Kind.FIT_BUSES ->
                 map.fit(overview.map { Pt(it.bus.lat, it.bus.lon) }, topPx = 130 * d, bottomPx = 90 * d, sidePx = 36 * d, leftPx = 100 * d)
@@ -252,7 +255,7 @@ private fun renderRoute(
     colorOf: (LineDetail) -> Int,
 ) {
     fun hex(own: LineDetail) = String.format("#%06X", colorOf(own) and 0xFFFFFF)
-    val dirs = line?.dirs.orEmpty().filter { dirIndex == null || it.index == dirIndex }
+    val dirs = line?.dirs.orEmpty().filter { line?.goesTo(it.index, dirIndex) != false }
     val drawn = if (line == null) routes else dirs.map { line to it }
     style.setFeatures(SOURCE_ROUTE, drawn.filter { it.second.geometry.points.size >= 2 }.map { (own, dir) ->
         Feature.fromGeometry(LineString.fromLngLats(dir.geometry.points.map { it.toPoint() })).apply {

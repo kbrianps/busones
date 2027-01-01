@@ -6,15 +6,15 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,16 +24,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,10 +55,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -68,6 +71,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -77,7 +81,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kbrianps.busones.R
 import com.kbrianps.busones.core.data.isSilent
-import com.kbrianps.busones.core.data.label
 import com.kbrianps.busones.core.data.overviewBuses
 import com.kbrianps.busones.core.data.overviewRoutes
 import com.kbrianps.busones.core.model.LineSummary
@@ -85,9 +88,13 @@ import com.kbrianps.busones.ui.BusonesUiState
 import com.kbrianps.busones.ui.BusonesViewModel
 import com.kbrianps.busones.ui.Overlay
 import com.kbrianps.busones.ui.components.BusMap
+import com.kbrianps.busones.ui.components.DestinationPicker
 import com.kbrianps.busones.ui.components.LineBadge
+import com.kbrianps.busones.ui.components.RoundButton
+import com.kbrianps.busones.ui.components.SheetHead
 import com.kbrianps.busones.ui.components.SheetShape
 import com.kbrianps.busones.ui.components.busPlace
+import com.kbrianps.busones.ui.theme.ActionBlue
 import com.kbrianps.busones.ui.theme.BusonesTheme
 import kotlinx.coroutines.delay
 
@@ -254,6 +261,7 @@ fun BusonesApp(vm: BusonesViewModel) {
             }
 
             val focused = state.overlay == Overlay.LINE && !state.details
+            val lift = if (focused && state.query.isBlank()) with(LocalDensity.current) { cardHeight.toDp() } else 0.dp
             if (state.overlay == Overlay.NONE || focused) {
                 val empty = !focused && state.favorites.isEmpty() && state.pinnedBuses.isEmpty()
                 if (!empty && state.query.isBlank()) {
@@ -262,11 +270,12 @@ fun BusonesApp(vm: BusonesViewModel) {
                         onLine = { vm.selectLine(it) },
                         onBus = vm::selectLine,
                         onClose = vm::closeLine,
+                        lift = lift,
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .statusBarsPadding()
-                            .navigationBarsPadding()
-                            .padding(top = 74.dp),
+                            .then(if (focused) Modifier else Modifier.navigationBarsPadding())
+                            .padding(top = 74.dp, bottom = lift),
                     )
                 }
                 Column(
@@ -275,9 +284,7 @@ fun BusonesApp(vm: BusonesViewModel) {
                 ) {
                     LocateButton(
                         onClick = requestLocation,
-                        modifier = if (empty) Modifier else Modifier
-                            .navigationBarsPadding()
-                            .padding(bottom = if (focused) with(LocalDensity.current) { cardHeight.toDp() } + 12.dp else 0.dp),
+                        modifier = if (empty) Modifier else if (focused) Modifier.padding(bottom = lift) else Modifier.navigationBarsPadding(),
                     )
                     if (empty) {
                         Surface(shape = SheetShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 14.dp) {
@@ -292,9 +299,7 @@ fun BusonesApp(vm: BusonesViewModel) {
                     state = state,
                     vm = vm,
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .navigationBarsPadding()
-                        .padding(start = 84.dp, end = 12.dp, bottom = 14.dp)
+                        .align(Alignment.BottomCenter)
                         .onSizeChanged { cardHeight = it.height },
                 )
             }
@@ -307,8 +312,6 @@ fun BusonesApp(vm: BusonesViewModel) {
         }
     }
 }
-
-private val Mist = Color(0xFFEEF2F4)
 
 private val LOCATION_PERMISSIONS = arrayOf(
     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -333,8 +336,8 @@ private fun SearchBar(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp),
-        shape = RoundedCornerShape(16.dp),
+            .height(56.dp),
+        shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 6.dp,
     ) {
@@ -393,7 +396,7 @@ private fun SuggestionsCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 8.dp,
     ) {
@@ -467,9 +470,9 @@ private fun LocateButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
         modifier = modifier
-            .padding(end = 14.dp, bottom = 14.dp)
-            .size(50.dp),
-        shape = RoundedCornerShape(16.dp),
+            .padding(end = 12.dp, bottom = 14.dp)
+            .size(52.dp),
+        shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 6.dp,
     ) {
@@ -485,6 +488,7 @@ private fun PinnedRail(
     onLine: (String) -> Unit,
     onBus: (String, String) -> Unit,
     onClose: () -> Unit,
+    lift: Dp,
     modifier: Modifier = Modifier,
 ) {
     val byCode = remember(state.catalog) { state.catalog.associateBy { it.code } }
@@ -499,6 +503,7 @@ private fun PinnedRail(
             colors = state.lineColors(code, byCode[code]?.colorArgb, byCode[code]?.textColorArgb),
             label = "Linha $code",
             active = active,
+            lift = lift,
             onClick = { if (active) onClose() else onLine(code) },
         )
     }
@@ -507,7 +512,7 @@ private fun PinnedRail(
         modifier = modifier
             .verticalScroll(rememberScrollState())
             .padding(start = 12.dp, top = 4.dp, end = 8.dp, bottom = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         state.pinnedBuses.forEach { pin ->
             val active = pinnedFocus && pin.id == state.selectedBusId
@@ -520,6 +525,7 @@ private fun PinnedRail(
                 pinned = true,
                 silent = silent,
                 active = active,
+                lift = lift,
                 onClick = { if (active) onClose() else onBus(pin.line, pin.id) },
             )
         }
@@ -536,31 +542,47 @@ private fun RailChip(
     pinned: Boolean = false,
     silent: Boolean = false,
     active: Boolean = false,
+    lift: Dp = 0.dp,
     onClick: () -> Unit,
 ) {
-    val content = if (silent) Color.White else colors.second
+    val color = if (silent) Color(0xFF8A949B) else colors.first
+    val content = if (!active) MaterialTheme.colorScheme.onSurface else if (silent) Color.White else colors.second
+    val bring = remember { BringIntoViewRequester() }
+    LaunchedEffect(active, lift) { if (active) bring.bringIntoView() }
     Surface(
         onClick = onClick,
         modifier = Modifier
-            .size(width = 62.dp, height = 42.dp)
+            .bringIntoViewRequester(bring)
+            .defaultMinSize(minWidth = 86.dp)
+            .height(44.dp)
             .semantics {
                 contentDescription = label
                 selected = active
             },
-        shape = RoundedCornerShape(12.dp),
-        color = if (silent) Color(0xFF8A949B) else colors.first,
-        border = BorderStroke(if (active) 3.dp else 2.dp, if (active) MaterialTheme.colorScheme.onSurface else Color.White),
+        shape = CircleShape,
+        color = if (active) color else MaterialTheme.colorScheme.surface,
         shadowElevation = 4.dp,
     ) {
-        Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.padding(start = 13.dp, end = 15.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val mark = if (active) content else color
             if (pinned) {
-                Icon(painterResource(R.drawable.ic_pushpin), contentDescription = null, tint = content, modifier = Modifier.size(14.dp))
+                Icon(painterResource(R.drawable.ic_pushpin), contentDescription = null, tint = mark, modifier = Modifier.size(15.dp))
+            } else {
+                Box(
+                    Modifier
+                        .size(12.dp)
+                        .background(mark, CircleShape),
+                )
             }
             Text(
                 text = code,
                 color = content,
-                fontSize = if (code.length > 6) 11.sp else if (code.length > 4 || pinned) 14.sp else 17.sp,
-                fontWeight = FontWeight.ExtraBold,
+                fontSize = if (code.length > 4) 14.sp else 16.sp,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
             )
         }
@@ -574,7 +596,7 @@ private fun FocusCard(state: BusonesUiState, vm: BusonesViewModel, modifier: Mod
     val bus = state.buses.firstOrNull { it.id == state.selectedBusId }
     val pin = state.pinnedBuses.firstOrNull { it.line == code && it.id == state.selectedBusId }
     val dirs = line?.dirs.orEmpty()
-    val headsign = dirs.firstOrNull { it.index == if (bus != null) bus.dirIndex else state.selectedDirIndex }?.headsign.orEmpty()
+    val headsign = bus?.dirIndex?.let { dirs.getOrNull(it) }?.headsign.orEmpty()
     val title = when {
         line == null -> "Abrindo a linha…"
         headsign.isNotBlank() -> "Para $headsign"
@@ -587,94 +609,23 @@ private fun FocusCard(state: BusonesUiState, vm: BusonesViewModel, modifier: Mod
         else -> null
     }
     val saved = pin != null || code in state.favorites
-    val accent = state.lineColors(code, line?.colorArgb, line?.textColorArgb).first
     Surface(
         modifier = modifier
-            .widthIn(max = 320.dp)
-            .fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+            .fillMaxWidth()
+            .pointerInput(Unit) { detectTapGestures { } },
+        shape = SheetShape,
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 8.dp,
+        shadowElevation = 14.dp,
     ) {
-        Column(
-            modifier = Modifier.padding(start = 12.dp, top = 14.dp, end = 12.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 2.dp)) {
-                Text(title, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (where != null) {
-                    Text(
-                        text = where,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (dirs.size > 1 && pin == null) {
-                val scrolls = dirs.size > 2
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Mist)
-                        .then(if (scrolls) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
-                ) {
-                    val slot = if (scrolls) Modifier.width(80.dp) else Modifier.weight(1f)
-                    dirs.sortedBy { it.label() }.forEach { dir ->
-                        DirOption(dir.label(), state.selectedDirIndex == dir.index, accent, slot) { vm.selectDir(dir.index) }
-                    }
-                    DirOption(if (scrolls) "Todos" else "Ambos", state.selectedDirIndex == null, accent, slot) { vm.selectDir(null) }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CardButton("Detalhes", Mist, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f), enabled = line != null) { vm.showDetails(true) }
-                CardButton(if (saved) "Remover" else "Fixar", Mist, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)) {
+        Column(Modifier.navigationBarsPadding()) {
+            SheetHead(title = title, detail = where) {
+                RoundButton(R.drawable.ic_list, "Ver ônibus e paradas", enabled = line != null) { vm.showDetails(true) }
+                RoundButton(if (saved) R.drawable.ic_trash else R.drawable.ic_pushpin_empty, if (saved) "Remover" else "Fixar") {
                     if (pin != null) vm.togglePinnedBus(pin.line, pin.id) else vm.toggleFavorite(code)
                     if (saved) vm.closeLine()
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun DirOption(label: String, selected: Boolean, accent: Color, modifier: Modifier, onClick: () -> Unit) {
-    CardButton(
-        label = label,
-        color = if (selected) accent else Color.Transparent,
-        content = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-        modifier = modifier.semantics { this.selected = selected },
-        onClick = onClick,
-    )
-}
-
-@Composable
-private fun CardButton(
-    label: String,
-    color: Color,
-    content: Color,
-    modifier: Modifier,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.height(44.dp),
-        shape = RoundedCornerShape(10.dp),
-        color = color,
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                color = if (enabled) content else content.copy(alpha = 0.5f),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
+            if (line != null && pin == null) DestinationPicker(line, state.selectedDirIndex, vm::selectDir)
         }
     }
 }
@@ -696,11 +647,11 @@ private fun Welcome(maxLines: Int, onLocate: () -> Unit) {
         )
         Button(
             onClick = onLocate,
-            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = ActionBlue),
             modifier = Modifier
                 .padding(top = 8.dp)
                 .fillMaxWidth()
-                .height(50.dp),
+                .height(54.dp),
         ) {
             Text("Ver pontos perto de mim", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }

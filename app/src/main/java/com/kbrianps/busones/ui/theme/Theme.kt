@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 
 val Ink = Color(0xFF10222E)
+val ActionBlue = Color(0xFF1557D6)
 val LiveAmber = Color(0xFFFFC400)
 val NeutralBlue = Color(0xFF303F9F)
 val BusGreen = Color(0xFF188038)

@@ -19,7 +19,7 @@ import com.kbrianps.busones.core.data.mergeBuses
 import com.kbrianps.busones.core.data.LiveLine
 import com.kbrianps.busones.core.data.MAX_PINNED_BUSES
 import com.kbrianps.busones.core.data.assignColors
-import com.kbrianps.busones.core.data.inDirection
+import com.kbrianps.busones.core.data.goesTo
 import com.kbrianps.busones.core.data.overviewBuses
 import com.kbrianps.busones.core.data.togglePinnedBus
 import com.kbrianps.busones.core.data.watchedLines
@@ -161,7 +161,7 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val saved = _state.value.dirChoice[detail.code]?.takeIf { it in detail.dirs.indices }
-            val dir = if (bus == null || bus.inDirection(saved)) saved else null
+            val dir = if (bus == null || detail.goesTo(bus.dirIndex, saved)) saved else null
             _state.update {
                 it.copy(
                     selectedLine = detail,

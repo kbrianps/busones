@@ -1,22 +1,8 @@
 package com.kbrianps.busones.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.text.style.TextAlign
-import com.kbrianps.busones.ui.components.BusPlace
-import com.kbrianps.busones.ui.components.FixAge
-import com.kbrianps.busones.ui.components.fixAgeText
-import com.kbrianps.busones.ui.components.SheetShape
-import com.kbrianps.busones.ui.components.busPlace
-import com.kbrianps.busones.ui.components.rememberNow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,9 +20,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,24 +33,36 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kbrianps.busones.R
 import com.kbrianps.busones.core.data.MAX_FIX_AGE_MS
-import com.kbrianps.busones.core.data.inDirection
+import com.kbrianps.busones.core.data.goesTo
 import com.kbrianps.busones.core.data.isSilent
-import com.kbrianps.busones.core.data.label
 import com.kbrianps.busones.core.geo.stopsAway
 import com.kbrianps.busones.core.model.Bus
 import com.kbrianps.busones.core.model.LineDir
 import com.kbrianps.busones.ui.BusonesUiState
 import com.kbrianps.busones.ui.BusonesViewModel
+import com.kbrianps.busones.ui.components.BusPlace
+import com.kbrianps.busones.ui.components.DestinationPicker
+import com.kbrianps.busones.ui.components.FixAge
 import com.kbrianps.busones.ui.components.LineBadge
 import com.kbrianps.busones.ui.components.PinButton
+import com.kbrianps.busones.ui.components.RoundButton
+import com.kbrianps.busones.ui.components.SheetHead
+import com.kbrianps.busones.ui.components.SheetShape
+import com.kbrianps.busones.ui.components.busPlace
+import com.kbrianps.busones.ui.components.fixAgeText
+import com.kbrianps.busones.ui.components.rememberNow
 import com.kbrianps.busones.ui.formatAge
 import com.kbrianps.busones.ui.formatDistance
 import com.kbrianps.busones.ui.formatSpeed
@@ -78,10 +76,10 @@ fun LineSheet(
     val line = state.selectedLine ?: return
     val localNow = rememberNow()
     val serverNow = localNow + state.serverOffsetMs
-    val shownDirs = line.dirs.filter { state.selectedDirIndex == null || it.index == state.selectedDirIndex }
+    val shownDirs = line.dirs.filter { line.goesTo(it.index, state.selectedDirIndex) }
     // Mesmo sem nova resposta do feed, um fix com mais de 5 min não fica no ar.
     val liveBuses = state.buses.filter { serverNow - it.fixAtMs <= MAX_FIX_AGE_MS }
-    val dirBuses = liveBuses.filter { it.inDirection(state.selectedDirIndex) }
+    val dirBuses = liveBuses.filter { line.goesTo(it.dirIndex, state.selectedDirIndex) }
 
     val (lineColor, content) = state.lineColors(line.code, line.colorArgb, line.textColorArgb)
     Surface(
@@ -91,48 +89,20 @@ fun LineSheet(
         shadowElevation = 14.dp,
     ) {
         Column(Modifier.navigationBarsPadding()) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(lineColor)
-                    .padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            val pinned = line.code in state.favorites
+            SheetHead(
+                title = line.name.ifBlank { "Linha ${line.code}" },
+                badge = { LineBadge(code = line.code, color = lineColor, textColor = content, height = 32.dp, fontSize = 16) },
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = line.code,
-                        color = content,
-                        fontSize = if (line.code.length > 4) 19.sp else 26.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = line.name.ifBlank { "Linha ${line.code}" },
-                        color = content,
-                        fontSize = 16.sp,
-                        lineHeight = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 14.dp),
-                    )
-                    PinButton(
-                        pinned = line.code in state.favorites,
-                        what = "linha ${line.code}",
-                        tint = content,
-                        onClick = { vm.toggleFavorite(line.code) },
-                    )
-                    IconButton(onClick = { vm.showDetails(false) }) {
-                        Icon(painterResource(R.drawable.ic_close), contentDescription = "Fechar detalhes", tint = content)
-                    }
-                }
-                if (line.dirs.size > 1) {
-                    DirectionRow(line.dirs, state.selectedDirIndex, content, vm::selectDir)
-                }
+                RoundButton(
+                    icon = if (pinned) R.drawable.ic_pushpin else R.drawable.ic_pushpin_empty,
+                    label = "${if (pinned) "Soltar" else "Fixar"} linha ${line.code}",
+                ) { vm.toggleFavorite(line.code) }
+                RoundButton(R.drawable.ic_close, "Fechar detalhes") { vm.showDetails(false) }
             }
+            DestinationPicker(line, state.selectedDirIndex, vm::selectDir)
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(22.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -204,55 +174,6 @@ fun LineSheet(
 }
 
 @Composable
-private fun DirectionRow(dirs: List<LineDir>, selectedIndex: Int?, content: Color, onSelect: (Int?) -> Unit) {
-    val scrolls = dirs.size > 2
-    Row(
-        modifier = Modifier
-            .padding(top = 10.dp, end = 10.dp)
-            .fillMaxWidth()
-            .then(if (scrolls) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        val slot = if (scrolls) Modifier.width(120.dp) else Modifier.weight(1f)
-        dirs.sortedBy { it.label() }.forEach { dir ->
-            DirectionButton(dir.label(), dir.headsign, selectedIndex == dir.index, content, slot) { onSelect(dir.index) }
-        }
-        DirectionButton(if (scrolls) "Todos" else "Ambos", "", selectedIndex == null, content, slot) { onSelect(null) }
-    }
-}
-
-@Composable
-private fun DirectionButton(
-    label: String,
-    place: String,
-    selected: Boolean,
-    content: Color,
-    modifier: Modifier,
-    onClick: () -> Unit,
-) {
-    val color = if (selected) MaterialTheme.colorScheme.onSurface else content
-    Surface(
-        selected = selected,
-        onClick = onClick,
-        modifier = modifier.height(48.dp),
-        shape = RoundedCornerShape(11.dp),
-        color = if (selected) Color.White else Color.Transparent,
-        border = if (selected) null else BorderStroke(1.5.dp, content),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(label, color = color, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            if (place.isNotBlank()) {
-                Text(place, color = color, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
-
-@Composable
 private fun SheetTab(text: String, selected: Boolean, onClick: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     Text(
@@ -281,7 +202,7 @@ private fun BusList(
 ) {
     if (buses.isEmpty()) {
         Text(
-            text = if (state.fetching) "Procurando ônibus na rua…" else "Nenhum ônibus ${if (dirs.size > 1) "desta linha" else "deste sentido"} está transmitindo agora.",
+            text = if (state.fetching) "Procurando ônibus na rua…" else "Nenhum ônibus ${if (dirs.size > 1) "desta linha" else "para esse destino"} está transmitindo agora.",
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
             fontSize = 15.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -337,7 +258,7 @@ private fun StopsList(
 ) {
     if (dirs.all { it.stops.isEmpty() }) {
         Text(
-            text = "Sem paradas cadastradas para este sentido.",
+            text = "Sem paradas cadastradas para esse destino.",
             modifier = Modifier.padding(vertical = 16.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -396,7 +317,7 @@ private fun StopsList(
         dirs.forEach { dir ->
         if (dirs.size > 1) item(key = "head-${dir.index}") {
             Text(
-                text = "${dir.label()} para ${dir.headsign}",
+                text = if (dir.circular) "Circular" else "Para ${dir.headsign}",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(start = 10.dp, top = 12.dp, bottom = 6.dp),
@@ -468,33 +389,11 @@ fun NearbySheet(
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 14.dp,
     ) {
-        Column(
-            modifier = Modifier
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "Perto de você",
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 20.sp,
-                    )
-                    Text(
-                        text = "Pontos em até 700 m",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = { vm.closeNearby() }) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_close),
-                        contentDescription = "Fechar",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+        Column(Modifier.navigationBarsPadding()) {
+            SheetHead(title = "Perto de você", detail = "Pontos em até 700 m") {
+                RoundButton(R.drawable.ic_close, "Fechar") { vm.closeNearby() }
             }
-            Spacer(Modifier.height(6.dp))
+            Box(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp)) {
             when {
                 state.nearbyLoading -> Box(
                     modifier = Modifier
@@ -547,7 +446,7 @@ fun NearbySheet(
                                             color = color,
                                             textColor = text,
                                             height = 36.dp,
-                                            fontSize = 17,
+                                            fontSize = 16,
                                             modifier = Modifier.clickable { vm.selectLine(code) },
                                         )
                                     }
@@ -556,6 +455,7 @@ fun NearbySheet(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -569,7 +469,7 @@ fun SmallNotice(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(26.dp),
         color = MaterialTheme.colorScheme.inverseSurface,
         shadowElevation = 6.dp,
     ) {

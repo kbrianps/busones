@@ -43,7 +43,21 @@ fun assignColors(previous: Map<String, Int>, codes: List<String>): Map<String, I
     return next
 }
 
-fun Bus.inDirection(dir: Int?): Boolean = dir == null || dirIndex == null || dirIndex == dir
+data class Destination(val index: Int, val name: String)
+
+fun LineDir.destination(): String =
+    if (circular) "Circular" else headsign.trim().replace(Regex("^Terminal "), "Term. ")
+
+fun LineDetail.destinations(): List<Destination> = dirs
+    .map { Destination(it.index, it.destination()) }
+    .filter { it.name.isNotEmpty() }
+    .distinctBy { it.name }
+
+fun LineDetail.goesTo(dirIndex: Int?, chosen: Int?): Boolean {
+    if (chosen == null || dirIndex == null || dirIndex == chosen) return true
+    val name = dirs.getOrNull(chosen)?.destination() ?: return true
+    return name.isNotEmpty() && dirs.getOrNull(dirIndex)?.destination() == name
+}
 
 fun Bus.isSilent(serverNowMs: Long): Boolean = serverNowMs - fixAtMs > SILENT_AFTER_MS
 
@@ -56,11 +70,9 @@ fun overviewRoutes(
     val entry = live[code] ?: return@flatMap emptyList()
     val pinnedDirs = entry.buses.filter { bus -> pinnedBuses.any { it.id == bus.id } }.mapNotNull { it.dirIndex }
     entry.line.dirs.filter { dir ->
-        dir.index in pinnedDirs || (code in favorites && (dirChoice[code] ?: dir.index) == dir.index)
+        dir.index in pinnedDirs || (code in favorites && entry.line.goesTo(dir.index, dirChoice[code]))
     }.map { entry.line to it }
 }
-
-fun LineDir.label(): String = if (circular) "Circular" else if (dirId == 1) "Volta" else "Ida"
 
 fun overviewBuses(
     live: Map<String, LiveLine>,
@@ -72,7 +84,7 @@ fun overviewBuses(
     val entry = live[code] ?: return@flatMap emptyList()
     entry.buses.mapNotNull { bus ->
         val pinned = pinnedBuses.any { it.id == bus.id }
-        if (serverNowMs - bus.fixAtMs > MAX_FIX_AGE_MS || (!pinned && (code !in favorites || !bus.inDirection(dirChoice[code])))) null
+        if (serverNowMs - bus.fixAtMs > MAX_FIX_AGE_MS || (!pinned && (code !in favorites || !entry.line.goesTo(bus.dirIndex, dirChoice[code])))) null
         else MapBus(entry.line, bus, pinned)
     }
 }

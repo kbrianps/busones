@@ -4,8 +4,10 @@ import com.kbrianps.busones.core.data.LiveLine
 import com.kbrianps.busones.core.data.PinnedBus
 import com.kbrianps.busones.core.data.RawFix
 import com.kbrianps.busones.core.data.assignColors
-import com.kbrianps.busones.core.data.isSilent
 import com.kbrianps.busones.core.data.cleanBuses
+import com.kbrianps.busones.core.data.destinations
+import com.kbrianps.busones.core.data.goesTo
+import com.kbrianps.busones.core.data.isSilent
 import com.kbrianps.busones.core.data.mergeBuses
 import com.kbrianps.busones.core.data.overviewBuses
 import com.kbrianps.busones.core.data.parseIsoMs
@@ -267,7 +269,7 @@ class CoreLogicTest {
         fun bus(id: String, dir: Int) = Bus(
             id, "474", "", "onibus", "", -22.9, -43.2, null, null, "", null, now, dir, null, null, null, null,
         )
-        val live = mapOf("474" to LiveLine(LineDetail("474", "474", 700, 0, 0, emptyList()), listOf(bus("A1", 0), bus("A2", 1), bus("A3", 0))))
+        val live = mapOf("474" to LiveLine(LineDetail("474", "474", 700, 0, 0, listOf(end(0, "Centro"), end(1, "Bairro"))), listOf(bus("A1", 0), bus("A2", 1), bus("A3", 0))))
         val shown = overviewBuses(live, listOf("474"), listOf(PinnedBus("474", "A1")), mapOf("474" to 1), now)
         assertEquals(listOf("A1", "A2"), shown.map { it.bus.id })
     }
@@ -286,5 +288,18 @@ class CoreLogicTest {
         val bus = Bus("A1", "474", "", "onibus", "", -22.9, -43.2, null, null, "", null, 0L, 0, null, null, null, null)
         assertTrue(!bus.isSilent(119_000L))
         assertTrue(bus.isSilent(121_000L))
+    }
+
+    private fun end(index: Int, headsign: String) =
+        LineDir(index, index % 2, false, headsign, 0.0, "s$index", null, buildGeometry(emptyList()), emptyList())
+
+    @Test
+    fun destinationsMergeVariantsWithTheSameName() {
+        val names = listOf("Terminal Gentileza", "Penha", "Penha", "Terminal Gentileza")
+        val brt = LineDetail("80", "80", 702, 0, 0, names.mapIndexed(::end))
+        assertEquals(listOf("Term. Gentileza", "Penha"), brt.destinations().map { it.name })
+        assertEquals(listOf(false, true, true, false), (0..3).map { brt.goesTo(it, 1) })
+        assertTrue(brt.goesTo(0, null))
+        assertTrue(brt.goesTo(null, 1))
     }
 }
