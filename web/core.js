@@ -3,7 +3,7 @@
  */
 (function (root, factory) {
   const api = factory();
-  api.VERSION = 'busones-0.5.0';
+  api.VERSION = 'busones-0.6.0';
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.BusonesCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
@@ -11,7 +11,39 @@
 
   const MAX_FIX_AGE_MS = 10 * 60 * 1000;
   const SILENT_AFTER_MS = 2 * 60 * 1000;
-  const MAX_DISTANCE_TO_SHAPE_M = 1500;
+  const ON_ROUTE_M = 150;
+  const AT_TERMINAL_M = 250;
+  const FAR_FROM_ROUTE_M = 1500;
+  const GARAGE_STREET_M = 35;
+  const PARKED_AFTER_MS = 3 * 60 * 1000;
+  const STOPPED_KMH = 3;
+  const ESTIMATE_MS = 90 * 1000;
+  const ESTIMATE_ROUTE_M = 50;
+  const GARAGES = [
+    [-22.954096, -43.351612, -22.949245, -43.346931],
+    [-22.816655, -43.189539, -22.81396, -43.186029],
+    [-22.896425, -43.534164, -22.892652, -43.530653],
+    [-22.817194, -43.283155, -22.814499, -43.279645],
+    [-22.883489, -43.627195, -22.880794, -43.624854],
+    [-22.93092, -43.255656, -22.928225, -43.25273],
+    [-22.863008, -43.535919, -22.861391, -43.532994],
+    [-22.890496, -43.293687, -22.887801, -43.291347],
+    [-22.877021, -43.421239, -22.874865, -43.418314],
+    [-22.818272, -43.303049, -22.816116, -43.300123],
+    [-22.818811, -43.395495, -22.815577, -43.391984],
+    [-22.885106, -43.496717, -22.88295, -43.493792],
+    [-22.869475, -43.293687, -22.867319, -43.290177],
+    [-22.902893, -43.556398, -22.900737, -43.554057],
+    [-22.859774, -43.372091, -22.85654, -43.370335],
+    [-22.86193, -43.356878, -22.859774, -43.354538],
+    [-22.878099, -43.369165, -22.875943, -43.36741],
+    [-22.881333, -43.358633, -22.879177, -43.356293],
+    [-22.918523, -43.609057, -22.915828, -43.606716],
+    [-22.903432, -43.298953, -22.901276, -43.297198],
+    [-22.961103, -43.396665, -22.959486, -43.39491],
+    [-22.897503, -43.561664, -22.895347, -43.559908],
+    [-22.868397, -43.259166, -22.86678, -43.257996],
+  ];
   const EARTH_M_PER_DEG = 111320;
 
   function decodePolyline(encoded) {
@@ -306,6 +338,117 @@
     return a.quality === 'NOMINAL' && b.quality !== 'NOMINAL';
   }
 
+  function onRoute(geom, proj) {
+    if (!proj) return false;
+    const atEnd = proj.alongM < 1 || proj.alongM > geom.totalM - 1;
+    return proj.distanceM <= (atEnd ? AT_TERMINAL_M : ON_ROUTE_M);
+  }
+
+  function inGarage(lat, lon) {
+    return GARAGES.some(([south, west, north, east]) => lat >= south && lat <= north && lon >= west && lon <= east);
+  }
+
+  function restingPlace(line, fix, movedAtMs) {
+    const routes = (line ? line.dirs : []).filter((d) => d.geometry && d.geometry.points.length >= 2)
+      .map((d) => ({ geom: d.geometry, proj: projectOnGeometry(d.geometry, fix.lat, fix.lon, null) }));
+    if (!routes.length) return null;
+    const nearest = Math.min(...routes.map((r) => r.proj.distanceM));
+    if (nearest > GARAGE_STREET_M && inGarage(fix.lat, fix.lon)) return 'garage';
+    if (routes.some((r) => onRoute(r.geom, r.proj))) return null;
+    return nearest > FAR_FROM_ROUTE_M || fix.fixAtMs - movedAtMs > PARKED_AFTER_MS ? 'away' : null;
+  }
+
+  function paceMs(fix, alongM, dirIndex, previous) {
+    const now = (fix.speedKmh || 0) / 3.6;
+    if (alongM == null) return 0;
+    if (previous && previous.dirIndex === dirIndex && previous.alongM != null) {
+      const seconds = (fix.fixAtMs - previous.fixAtMs) / 1000;
+      if (seconds === 0) return previous.paceMs || 0;
+      const recent = Math.max(0, alongM - previous.alongM) / seconds;
+      if (seconds >= 10 && seconds <= 120 && recent <= 25) return recent * 0.6 + now * 0.3;
+    }
+    return now * 0.9;
+  }
+
+  function estimatePosition(line, bus, nowMs) {
+    const dir = line && bus.dirIndex != null ? line.dirs[bus.dirIndex] : null;
+    if (!dir || bus.idle || bus.alongM == null || bus.routeM > ESTIMATE_ROUTE_M) {
+      return { lat: bus.lat, lon: bus.lon, alongM: null, headingDeg: bus.headingDeg };
+    }
+    const seconds = Math.max(0, Math.min(ESTIMATE_MS, nowMs - bus.fixAtMs)) / 1000;
+    const alongM = Math.min(dir.geometry.totalM, bus.alongM + (bus.paceMs || 0) * seconds);
+    return { ...pointAlong(dir.geometry, alongM), alongM, headingDeg: headingAlong(dir.geometry, alongM) };
+  }
+
+  function glide(shown, target) {
+    if (!shown || shown.dirIndex !== target.dirIndex) return target;
+    const gap = haversineM(shown, target);
+    if (gap > 400) return target;
+    if (shown.alongM != null && target.alongM != null && shown.alongM > target.alongM && gap < 60) return shown;
+    const mix = (a, b) => a + (b - a) * 0.25;
+    return {
+      ...target,
+      lat: mix(shown.lat, target.lat),
+      lon: mix(shown.lon, target.lon),
+      alongM: shown.alongM != null && target.alongM != null ? mix(shown.alongM, target.alongM) : target.alongM,
+    };
+  }
+
+  const WEEKDAYS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  const HOLIDAYS = ['01-01', '01-20', '04-21', '04-23', '05-01', '09-07', '10-12', '11-02', '11-15', '11-20', '12-25'];
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const RIO_OFFSET_MS = -3 * 60 * 60 * 1000;
+
+  function easterMs(year) {
+    const a = year % 19, b = Math.floor(year / 100), c = year % 100;
+    const h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+    const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - c % 4) % 7;
+    const n = h + l - 7 * Math.floor((a + 11 * h + 22 * l) / 451) + 114;
+    return Date.UTC(year, Math.floor(n / 31) - 1, n % 31 + 1);
+  }
+
+  function serviceDay(rioMs) {
+    const date = new Date(rioMs);
+    const day = Math.floor(rioMs / DAY_MS);
+    const fromEaster = day - easterMs(date.getUTCFullYear()) / DAY_MS;
+    if (HOLIDAYS.includes(date.toISOString().slice(5, 10)) || [-47, -2, 60].includes(fromEaster)) return 2;
+    return date.getUTCDay() === 0 ? 2 : date.getUTCDay() === 6 ? 1 : 0;
+  }
+
+  function schedule(dirs, nowMs) {
+    const freq = dirs.flatMap((d) => d.freq || []);
+    if (!freq.length) return null;
+    const rio = nowMs + RIO_OFFSET_MS;
+    const today = Math.floor(rio / DAY_MS);
+    const hour = new Date(rio).getUTCHours();
+    const running = (type, h) => freq.filter(([day, from, to]) => day === type && h >= from && h < to);
+    const now = running(serviceDay(rio), hour);
+    if (now.length) return { every: Math.min(...now.map((f) => f[3])) };
+    for (let h = hour + 1; h < 24 * 8; h++) {
+      const at = (today + Math.floor(h / 24)) * DAY_MS;
+      if (!running(serviceDay(at), h % 24).length) continue;
+      const days = Math.floor(h / 24);
+      const when = days === 0 ? '' : days === 1 ? 'amanhã ' : `${WEEKDAYS[new Date(at).getUTCDay()]} `;
+      return { back: `${when}${h % 24 === 1 || h % 24 === 0 ? 'à' : 'às'} ${h % 24}h` };
+    }
+    return null;
+  }
+
+  function whyEmpty({ code, dirs, where, resting, offline, failed, nowMs }) {
+    if (offline) return 'Sem internet. Os ônibus aparecem quando a conexão voltar.';
+    if (failed) return 'O GPS da Prefeitura não respondeu. Tentando de novo.';
+    const plan = schedule(dirs, nowMs);
+    if (plan && plan.back) return `A ${code} não roda neste horário. Volta ${plan.back}, pela tabela da Prefeitura.`;
+    if (resting) return `Nenhum ônibus ${where} em viagem agora. ${restingText(resting)}`;
+    return `Nenhum ônibus ${where} está transmitindo agora.${plan ? ` Pela tabela, passa um a cada ${plan.every} min.` : ''}`;
+  }
+
+  function restingText(count, more = false) {
+    return count === 1
+      ? `${more ? 'Mais um' : 'Um'} está na garagem ou parado fora do trajeto.`
+      : `${more ? 'Mais ' : ''}${count} estão na garagem ou parados fora do trajeto.`;
+  }
+
   function cleanBuses(line, acceptedCodes, raw, nowMs, maxAgeMs = MAX_FIX_AGE_MS, previousBuses = []) {
     const previousById = new Map();
     for (const b of previousBuses || []) previousById.set(b.id, b);
@@ -324,13 +467,14 @@
       if (age < -60000) continue;
       const dirIndex = lineDirForBus(line, f.shapeId, f.directionId, f.sentido, f.lat, f.lon);
       const dir = line && dirIndex != null ? line.dirs[dirIndex] : null;
-      let alongM = null, nextStop = null, distanceToNextStopM = null, stopsToNext = null;
+      const prev = previousById.get(f.id);
+      let alongM = null, routeM = null, nextStop = null, distanceToNextStopM = null, stopsToNext = null;
       if (dir && dir.geometry && dir.geometry.points.length >= 2) {
-        const prev = previousById.get(f.id);
         const prevAlong = prev && prev.dirIndex === dirIndex && prev.alongM != null ? prev.alongM : null;
         const proj = projectOnGeometry(dir.geometry, f.lat, f.lon, prevAlong);
-        if (proj && proj.distanceM <= MAX_DISTANCE_TO_SHAPE_M) {
+        if (onRoute(dir.geometry, proj)) {
           alongM = proj.alongM;
+          routeM = proj.distanceM;
           const next = nextStopAlong(dir.stops, alongM);
           if (next) {
             nextStop = next.stop;
@@ -339,6 +483,8 @@
           }
         }
       }
+      const moving = f.speedKmh == null || f.speedKmh > STOPPED_KMH;
+      const movedAtMs = moving ? f.fixAtMs : prev ? prev.movedAtMs || 0 : 0;
       out.push({
         id: f.id,
         lineCode: line ? line.code : f.service,
@@ -352,6 +498,9 @@
         directionId: f.directionId,
         fixAtMs: f.fixAtMs,
         headingDeg: dir ? headingAlong(dir.geometry, alongM) : null,
+        idle: restingPlace(line, f, movedAtMs),
+        movedAtMs, routeM,
+        paceMs: paceMs(f, alongM, dirIndex, prev),
         dirIndex, alongM, nextStop, distanceToNextStopM, stopsToNext,
       });
     }
@@ -485,7 +634,7 @@
       const entry = live.get(code);
       if (!entry) continue;
       for (const bus of entry.buses) {
-        if (nowMs - bus.fixAtMs > maxAgeMs) continue;
+        if (bus.idle || nowMs - bus.fixAtMs > maxAgeMs) continue;
         const pinned = isBusPinned(pinnedBuses, bus.id);
         if (pinned || (favorites.includes(code) && goesTo(entry.line, bus.dirIndex, dirChoice[code]))) out.push({ line: entry.line, bus, pinned });
       }
@@ -527,6 +676,12 @@
     parseItsPage,
     serviceCodeCandidates,
     cleanBuses,
+    estimatePosition,
+    glide,
+    schedule,
+    serviceDay,
+    whyEmpty,
+    restingText,
     mergeBuses,
   };
 });

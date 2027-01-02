@@ -38,6 +38,7 @@ data class LineDir(
     val plannedKmh: Double?,
     val geometry: RouteGeometry,
     val stops: List<StopItem>,
+    val freq: List<List<Int>> = emptyList(),
 )
 
 data class LineDetail(
@@ -87,7 +88,13 @@ data class Bus(
     val distanceToNextStopM: Double?,
     val stopsToNext: Int?,
     val headingDeg: Double? = null,
+    val routeM: Double? = null,
+    val paceMs: Double = 0.0,
+    val movedAtMs: Long = 0L,
+    val idle: Resting? = null,
 )
+
+enum class Resting { GARAGE, AWAY }
 
 data class ItsSnapshot(
     val lineCode: String,

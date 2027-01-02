@@ -99,6 +99,9 @@ import com.kbrianps.busones.ui.components.RoundButton
 import com.kbrianps.busones.ui.components.SheetHead
 import com.kbrianps.busones.ui.components.SheetShape
 import com.kbrianps.busones.ui.components.busPlace
+import com.kbrianps.busones.ui.components.emptyText
+import com.kbrianps.busones.core.data.MAX_FIX_AGE_MS
+import com.kbrianps.busones.core.data.goesTo
 import com.kbrianps.busones.ui.theme.ActionBlue
 import com.kbrianps.busones.ui.theme.BusonesTheme
 import kotlinx.coroutines.delay
@@ -213,6 +216,7 @@ fun BusonesApp(vm: BusonesViewModel) {
                 pinnedBusIds = pinnedBusIds,
                 routes = routes,
                 silentIds = silentIds,
+                serverOffsetMs = state.serverOffsetMs,
                 showNumbers = state.showNumbers,
                 colorKey = state.colorSlots,
                 colorOf = { state.lineColors(it.code, it.colorArgb, it.textColorArgb).first.toArgb() },
@@ -557,10 +561,15 @@ private fun PinnedRail(
     @Composable
     fun LineChip(code: String) {
         val active = focused && !pinnedFocus && code == state.selectedCode
+        val entry = state.live[code]
+        val empty = !focused && entry != null && !entry.failed && entry.buses.none {
+            it.idle == null && serverNow - it.fixAtMs <= MAX_FIX_AGE_MS && entry.line.goesTo(it.dirIndex, state.dirChoice[code])
+        }
         RailChip(
             code = code,
             colors = state.lineColors(code, byCode[code]?.colorArgb, byCode[code]?.textColorArgb),
-            label = "Linha $code",
+            label = "Linha $code" + if (empty) ", nenhum ônibus agora" else "",
+            silent = empty,
             active = active,
             lift = lift,
             onClick = { if (active) onClose() else onLine(code) },
@@ -576,11 +585,11 @@ private fun PinnedRail(
         state.pinnedBuses.forEach { pin ->
             val active = pinnedFocus && pin.id == state.selectedBusId
             val entry = state.live[pin.line]
-            val silent = (!focused || pin.line == state.selectedCode) && entry != null && entry.buses.none { it.id == pin.id && !it.isSilent(serverNow) }
+            val silent = (!focused || pin.line == state.selectedCode) && entry != null && entry.buses.none { it.id == pin.id && it.idle == null && !it.isSilent(serverNow) }
             RailChip(
                 code = pin.line,
                 colors = state.lineColors(pin.line, byCode[pin.line]?.colorArgb, byCode[pin.line]?.textColorArgb),
-                label = "Ônibus ${pin.id}, linha ${pin.line}" + if (silent) ", sem sinal" else "",
+                label = "Ônibus ${pin.id}, linha ${pin.line}" + if (silent) ", fora de circulação ou sem sinal" else "",
                 pinned = true,
                 silent = silent,
                 active = active,
@@ -662,11 +671,14 @@ private fun FocusCard(state: BusonesUiState, vm: BusonesViewModel, modifier: Mod
         else -> line.name.ifBlank { "Linha $code" }
     }
     val where = when {
-        state.error != null -> "Sem atualização agora"
         bus != null -> busPlace(bus)
-        pin != null -> "Sem sinal agora"
+        pin != null && state.error == null -> "Sem sinal agora"
         else -> null
     }
+    val running = line != null && state.buses.any { it.idle == null && line.goesTo(it.dirIndex, state.selectedDirIndex) }
+    val reason = state.error ?: if (line != null && pin == null && !running && !state.fetching) {
+        emptyText(state, line, state.buses, System.currentTimeMillis() + state.serverOffsetMs)
+    } else null
     val saved = pin != null || code in state.favorites
     Surface(
         modifier = modifier
@@ -684,6 +696,13 @@ private fun FocusCard(state: BusonesUiState, vm: BusonesViewModel, modifier: Mod
                     if (saved) vm.closeLine()
                 }
             }
+            if (reason != null) Text(
+                text = reason,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
+            )
             if (line != null && pin == null) DestinationPicker(line, state.selectedDirIndex, vm::selectDir)
         }
     }

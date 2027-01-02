@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -119,6 +120,7 @@ class GtfsAssets(private val assets: AssetManager) {
                 plannedKmh = d["planned"]?.jsonPrimitive?.doubleOrNull,
                 geometry = buildGeometry(points),
                 stops = stops,
+                freq = d["freq"]?.jsonArray.orEmpty().map { run -> run.jsonArray.map { it.jsonPrimitive.int } },
             )
         }
         return LineDetail(code, name, type, color, text, dirs)

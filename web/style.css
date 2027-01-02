@@ -1,5 +1,5 @@
 :root {
-  --version: 'busones-0.5.0';
+  --version: 'busones-0.6.0';
   color-scheme: light;
   --ink: #10222E;
   --muted: #566672;
@@ -61,6 +61,7 @@ h1, h2, h3, p { margin: 0; }
 .sheet-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 18px 16px 12px 20px; }
 .sheet-head h2 { flex: 1; min-width: 0; font-size: 18px; font-weight: 700; line-height: 1.25; }
 .sheet-head h2 small { display: block; margin-top: 2px; font-size: 14px; font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reason { flex: none; margin: -4px 20px 14px; color: var(--muted); font-size: 15px; line-height: 1.4; }
 .sheet-head .line-badge { margin-right: 4px; }
 .round { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--mist); }
 .round:active { background: var(--line); }

@@ -61,6 +61,8 @@ import com.kbrianps.busones.ui.components.RoundButton
 import com.kbrianps.busones.ui.components.SheetHead
 import com.kbrianps.busones.ui.components.SheetShape
 import com.kbrianps.busones.ui.components.busPlace
+import com.kbrianps.busones.ui.components.emptyText
+import com.kbrianps.busones.core.data.restingText
 import com.kbrianps.busones.ui.components.fixAgeText
 import com.kbrianps.busones.ui.components.rememberNow
 import com.kbrianps.busones.ui.formatAge
@@ -78,7 +80,8 @@ fun LineSheet(
     val serverNow = localNow + state.serverOffsetMs
     val shownDirs = line.dirs.filter { line.goesTo(it.index, state.selectedDirIndex) }
     // Mesmo sem nova resposta do feed, um fix com mais de 5 min não fica no ar.
-    val liveBuses = state.buses.filter { serverNow - it.fixAtMs <= MAX_FIX_AGE_MS }
+    val recent = state.buses.filter { serverNow - it.fixAtMs <= MAX_FIX_AGE_MS }
+    val liveBuses = recent.filter { it.idle == null }
     val dirBuses = liveBuses.filter { line.goesTo(it.dirIndex, state.selectedDirIndex) }
 
     val (lineColor, content) = state.lineColors(line.code, line.colorArgb, line.textColorArgb)
@@ -119,7 +122,7 @@ fun LineSheet(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-            state.error?.let { err ->
+            state.error?.takeIf { dirBuses.isNotEmpty() }?.let { err ->
                 Surface(
                     modifier = Modifier
                         .padding(top = 8.dp)
@@ -154,6 +157,8 @@ fun LineSheet(
                         state = state,
                         buses = dirBuses,
                         dirs = shownDirs,
+                        emptyText = emptyText(state, line, recent, serverNow),
+                        resting = recent.size - liveBuses.size,
                         serverNow = serverNow,
                         onBusTap = { vm.selectBus(it) },
                         onPin = { vm.togglePinnedBus(line.code, it) },
@@ -196,13 +201,15 @@ private fun BusList(
     state: BusonesUiState,
     buses: List<Bus>,
     dirs: List<LineDir>,
+    emptyText: String,
+    resting: Int,
     serverNow: Long,
     onBusTap: (String) -> Unit,
     onPin: (String) -> Unit,
 ) {
     if (buses.isEmpty()) {
         Text(
-            text = if (state.fetching) "Procurando ônibus na rua…" else "Nenhum ônibus ${if (dirs.size > 1) "desta linha" else "para esse destino"} está transmitindo agora.",
+            text = if (state.fetching) "Procurando ônibus na rua…" else emptyText,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
             fontSize = 15.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -241,6 +248,14 @@ private fun BusList(
                     onClick = { onPin(bus.id) },
                 )
             }
+        }
+        if (resting > 0) item(key = "resting") {
+            Text(
+                text = restingText(resting, more = true),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp),
+                fontSize = 15.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

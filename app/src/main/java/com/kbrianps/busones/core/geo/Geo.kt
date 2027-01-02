@@ -239,7 +239,7 @@ fun matchLines(lines: List<com.kbrianps.busones.core.model.LineSummary>, query: 
         .toList()
 }
 
-private fun pointAlong(geom: RouteGeometry, alongM: Double): Pt {
+fun pointAlong(geom: RouteGeometry, alongM: Double): Pt {
     val target = alongM.coerceIn(0.0, geom.totalM)
     val i = geom.cumulativeM.indexOfFirst { it >= target }
     if (i <= 0) return geom.points[0]

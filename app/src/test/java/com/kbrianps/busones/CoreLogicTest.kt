@@ -1,5 +1,11 @@
 package com.kbrianps.busones
 
+import com.kbrianps.busones.core.model.Resting
+import com.kbrianps.busones.core.data.whyEmpty
+import com.kbrianps.busones.core.data.serviceDay
+import com.kbrianps.busones.core.data.glide
+import com.kbrianps.busones.core.data.estimatePosition
+import com.kbrianps.busones.core.data.Spot
 import com.kbrianps.busones.core.data.stopGroups
 import com.kbrianps.busones.core.data.mergeSameName
 import com.kbrianps.busones.core.model.StopNearby
@@ -326,5 +332,54 @@ class CoreLogicTest {
         assertEquals(listOf("0" to listOf("1", "2"), "1" to listOf("3")), mergeSameName(near).map { it.id to it.lines })
         assertEquals("Passa 1", linesPreview(listOf("1")))
         assertEquals("Passam 1, 2, 3, 4 e mais 2", linesPreview(listOf("1", "2", "3", "4", "5", "6")))
+    }
+
+    private val road = LineDetail("11", "R", 700, 0, 0, listOf(
+        LineDir(0, 0, false, "Centro", 0.0, "s", null, buildGeometry(listOf(Pt(-22.90, -43.20), Pt(-22.90, -43.10))), emptyList(), listOf(listOf(0, 5, 23, 15), listOf(1, 6, 22, 30))),
+    ))
+    private val at = 1_800_000_000_000L
+
+    private fun seen(lat: Double, lon: Double, speed: Double, secondsAgo: Int = 10, previous: List<Bus> = emptyList()): Bus =
+        cleanBuses(road, setOf("11"), listOf(RawFix("x", "", "onibus", "11", "ida", lat, lon, speed, null, "", 0, at - secondsAgo * 1000L, "")), at, previousBuses = previous).single()
+
+    @Test
+    fun hidesGarageAndStrayBuses() {
+        assertEquals(null, seen(-22.90, -43.15, 0.0).idle)
+        assertEquals(Resting.AWAY, seen(-22.904, -43.15, 0.0).idle)
+        assertEquals(null, seen(-22.904, -43.15, 30.0).idle)
+        assertEquals(null, seen(-22.904, -43.15, 30.0).alongM)
+        assertEquals(Resting.AWAY, seen(-22.95, -43.15, 30.0).idle)
+        assertEquals(null, seen(-22.902, -43.20, 0.0).idle)
+        assertEquals(null, seen(-22.904, -43.15, 0.0, 10, listOf(seen(-22.904, -43.15, 30.0, 100))).idle)
+        assertEquals(Resting.AWAY, seen(-22.904, -43.15, 0.0, 10, listOf(seen(-22.904, -43.15, 30.0, 300))).idle)
+        assertEquals(Resting.GARAGE, seen(-22.952, -43.349, 0.0).idle)
+    }
+
+    @Test
+    fun movesTheBusAlongTheRouteBetweenReadings() {
+        val rolling = seen(-22.90, -43.15, 36.0, 20)
+        assertEquals(rolling.alongM!! + 180, estimatePosition(road, rolling, at).alongM!!, 1.0)
+        assertEquals(rolling.alongM!! + 810, estimatePosition(road, rolling, at + 3_600_000).alongM!!, 1.0)
+        assertEquals(road.dirs[0].geometry.totalM, estimatePosition(road, seen(-22.90, -43.10, 60.0), at).alongM!!, 0.001)
+        val behind = Spot(Pt(-22.90, -43.15), 100.0, null, 0)
+        val ahead = Spot(Pt(-22.90, -43.1496), 141.0, null, 0)
+        assertEquals(ahead, glide(ahead, behind))
+        assertEquals(110.25, glide(behind, ahead).alongM!!, 0.001)
+        assertEquals(ahead, glide(null, ahead))
+    }
+
+    @Test
+    fun explainsWhyThereIsNoBus() {
+        fun why(local: String, resting: Int = 0, offline: Boolean = false, failed: Boolean = false, dirs: List<LineDir> = road.dirs) =
+            whyEmpty("11", dirs, "desta linha", resting, java.time.Instant.parse("$local:00-03:00").toEpochMilli(), offline, failed)
+        assertEquals(listOf(0, 1, 2, 2, 2, 2, 2), listOf("2027-01-04", "2027-01-02", "2027-01-03", "2027-01-01", "2027-02-09", "2027-03-26", "2027-05-27").map { serviceDay(java.time.LocalDate.parse(it)) })
+        assertTrue("Volta às 5h" in why("2027-01-04T04:10"))
+        assertTrue("Volta amanhã às 5h" in why("2027-01-04T23:10"))
+        assertTrue("Volta segunda às 5h" in why("2027-01-02T23:10"))
+        assertTrue("um a cada 15 min" in why("2027-01-04T12:00"))
+        assertTrue("Um está na garagem" in why("2027-01-04T12:00", resting = 1))
+        assertTrue(why("2027-01-04T12:00", offline = true, failed = true).startsWith("Sem internet"))
+        assertTrue("Prefeitura não respondeu" in why("2027-01-04T12:00", failed = true))
+        assertEquals("Nenhum ônibus desta linha está transmitindo agora.", why("2027-01-04T12:00", dirs = emptyList()))
     }
 }

@@ -39,6 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kbrianps.busones.R
 import com.kbrianps.busones.core.data.SILENT_AFTER_MS
+import com.kbrianps.busones.core.data.whyEmpty
+import com.kbrianps.busones.core.model.Resting
+import com.kbrianps.busones.ui.BusonesUiState
 import com.kbrianps.busones.core.data.destinations
 import com.kbrianps.busones.core.data.goesTo
 import com.kbrianps.busones.core.model.Bus
@@ -209,7 +212,26 @@ fun rememberNow(): Long {
     return now
 }
 
-fun busPlace(bus: Bus): String = bus.nextStop
+fun emptyText(state: BusonesUiState, line: LineDetail, buses: List<Bus>, serverNowMs: Long): String {
+    val dirs = line.dirs.filter { line.goesTo(it.index, state.selectedDirIndex) }
+    return whyEmpty(
+        code = line.code,
+        dirs = dirs,
+        where = if (dirs.size == line.dirs.size) "desta linha" else "para esse destino",
+        resting = buses.count { it.idle != null },
+        nowMs = serverNowMs,
+        offline = state.offline && state.error != null,
+        failed = state.error != null,
+    )
+}
+
+fun busPlace(bus: Bus): String = when (bus.idle) {
+    Resting.GARAGE -> "Na garagem"
+    Resting.AWAY -> "Fora do trajeto, sem rodar a linha"
+    null -> routePlace(bus)
+}
+
+private fun routePlace(bus: Bus): String = bus.nextStop
     ?.let { "A ${formatDistance(bus.distanceToNextStopM ?: 0.0)} de ${it.name}" }
     ?: if (bus.dirIndex == null) "Destino ainda não confirmado" else "Fora do trajeto"
 

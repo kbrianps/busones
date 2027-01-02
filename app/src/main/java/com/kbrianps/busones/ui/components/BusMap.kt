@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.provider.Settings
 import android.view.Gravity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -24,13 +25,20 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.kbrianps.busones.core.data.MapBus
+import com.kbrianps.busones.core.data.Spot
+import com.kbrianps.busones.core.data.estimatePosition
+import com.kbrianps.busones.core.data.glide
 import com.kbrianps.busones.core.data.goesTo
+import com.kbrianps.busones.core.data.reading
+import com.kbrianps.busones.core.geo.haversineM
 import com.kbrianps.busones.core.model.Bus
 import com.kbrianps.busones.core.model.LineDetail
 import com.kbrianps.busones.core.model.LineDir
 import com.kbrianps.busones.core.model.Pt
 import com.kbrianps.busones.ui.MapCommand
+import kotlinx.coroutines.delay
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -63,6 +71,7 @@ fun BusMap(
     pinnedBusIds: List<String>,
     routes: List<Pair<LineDetail, LineDir>>,
     silentIds: Set<String>,
+    serverOffsetMs: Long,
     showNumbers: Boolean,
     colorKey: Map<String, Int>,
     colorOf: (LineDetail) -> Int,
@@ -86,6 +95,9 @@ fun BusMap(
     val latestCoveredBottomPx by rememberUpdatedState(coveredBottomPx)
     val latestOnEmptyTap by rememberUpdatedState(onEmptyTap)
     val latestOnLongPress by rememberUpdatedState(onLongPress)
+    val latestOffsetMs by rememberUpdatedState(serverOffsetMs)
+    val spots = remember { HashMap<String, Spot>() }
+    val drawn = remember { HashMap<String, Spot>() }
     var ready by remember { mutableStateOf<ReadyMap?>(null) }
     val mapView = remember {
         MapLibre.getInstance(context)
@@ -131,9 +143,34 @@ fun BusMap(
     LaunchedEffect(ready, colorKey, overview, pinnedBusIds, selectedLine, selectedDirIndex, buses, selectedBusId, silentIds, showNumbers) {
         val style = ready?.style ?: return@LaunchedEffect
         val shown = if (selectedLine == null) overview else buses
-            .filter { selectedLine?.goesTo(it.dirIndex, selectedDirIndex) != false }
+            .filter { (it.idle == null || it.id == selectedBusId) && selectedLine?.goesTo(it.dirIndex, selectedDirIndex) != false }
             .map { MapBus(selectedLine, it, it.id in pinnedBusIds) }
-        renderBuses(style, context, shown, selectedBusId, silentIds, showNumbers, colorOf)
+        val map = ready?.map ?: return@LaunchedEffect
+        val still = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        fun advance(): Boolean {
+            val serverNow = System.currentTimeMillis() + latestOffsetMs
+            val next = shown.associate { (line, bus) ->
+                bus.id to if (still) reading(bus) else glide(spots[bus.id], estimatePosition(line, bus, serverNow))
+            }
+            spots.clear()
+            spots.putAll(next)
+            val halfPixelM = map.projection.getMetersPerPixelAtLatitude(RIO_LAT) * context.resources.displayMetrics.density / 2
+            return next.any { (id, spot) -> drawn[id]?.let { haversineM(it.at, spot.at) > halfPixelM } ?: true }
+        }
+        fun draw() {
+            drawn.clear()
+            drawn.putAll(spots)
+            renderBuses(style, context, shown, spots, selectedBusId, silentIds, showNumbers, colorOf)
+        }
+        advance()
+        draw()
+        if (still || shown.isEmpty()) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(250L)
+                if (advance()) draw()
+            }
+        }
     }
 
     LaunchedEffect(ready, colorKey, routes, selectedLine, selectedDirIndex, selectedStopId) {
@@ -296,25 +333,27 @@ private fun renderBuses(
     style: Style,
     context: Context,
     items: List<MapBus>,
+    spots: Map<String, Spot>,
     selectedBusId: String?,
     silentIds: Set<String>,
     showNumbers: Boolean,
     colorOf: (LineDetail) -> Int,
 ) {
     style.setFeatures(SOURCE_BUSES, items.map { (line, bus, pinned) ->
+        val spot = spots[bus.id] ?: reading(bus)
         val look = BusLook(
             color = colorOf(line),
             label = if (showNumbers) line.code else "",
-            pointed = bus.headingDeg != null,
+            pointed = spot.headingDeg != null,
             selected = bus.id == selectedBusId,
             pinned = pinned,
             silent = bus.id in silentIds,
         )
         val icon = look.toString()
         if (style.getImage(icon) == null) style.addImage(icon, busIcon(context, look))
-        Feature.fromGeometry(Point.fromLngLat(bus.lon, bus.lat)).apply {
+        Feature.fromGeometry(spot.at.toPoint()).apply {
             addStringProperty("icon", icon)
-            addNumberProperty("heading", if (showNumbers) 0.0 else bus.headingDeg ?: 0.0)
+            addNumberProperty("heading", if (showNumbers) 0.0 else spot.headingDeg ?: 0.0)
             addStringProperty("line", line.code)
             addStringProperty("bus", bus.id)
             addNumberProperty("order", if (look.selected) 2 else if (pinned) 1 else 0)

@@ -84,7 +84,7 @@ fun overviewBuses(
     val entry = live[code] ?: return@flatMap emptyList()
     entry.buses.mapNotNull { bus ->
         val pinned = pinnedBuses.any { it.id == bus.id }
-        if (serverNowMs - bus.fixAtMs > MAX_FIX_AGE_MS || (!pinned && (code !in favorites || !entry.line.goesTo(bus.dirIndex, dirChoice[code])))) null
+        if (bus.idle != null || serverNowMs - bus.fixAtMs > MAX_FIX_AGE_MS || (!pinned && (code !in favorites || !entry.line.goesTo(bus.dirIndex, dirChoice[code])))) null
         else MapBus(entry.line, bus, pinned)
     }
 }

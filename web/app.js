@@ -5,12 +5,12 @@
   'use strict';
 
   const C = window.BusonesCore;
-  const APP_VERSION = '0.5.0';
-  document.documentElement.dataset.app = 'busones-0.5.0';
+  const APP_VERSION = '0.6.0';
+  document.documentElement.dataset.app = 'busones-0.6.0';
   const MAX_FAV = 9;
   const MAX_PINNED_BUSES = 3;
   const NEARBY_RADIUS_M = 700;
-  const REFRESH_MS = 15000;
+  const REFRESH_MS = 10000;
   const RETRY_MS = 20000;
   const RIO = { lat: -22.9068, lon: -43.1729 };
 
@@ -27,6 +27,11 @@
     userWatch: null,
     showRoutes: false,
     showNumbers: false,
+    offline: false,
+    mapItems: [],
+    shownBuses: new Map(),
+    drawnBuses: new Map(),
+    stillMap: window.matchMedia('(prefers-reduced-motion: reduce)'),
     live: new Map(),
     overviewTimer: null,
     overviewToken: 0,
@@ -229,6 +234,7 @@
         distM: Number(s[4]) || 0,
         note: String(s[5] || ''),
       })).sort((a, b) => a.distM - b.distM),
+      freq: Array.isArray(d.freq) ? d.freq : [],
     }));
     return {
       code: String(raw.line || fallbackCode),
@@ -540,10 +546,16 @@
         const page = C.parseItsPage(await res.text());
         const buses = C.cleanBuses(line, [line.code, code], page.rows, Date.now() + offset, C.MAX_FIX_AGE_MS, previousBuses);
         const snap = { buses, offset, minuteUtc: page.minuteUtc, fetchedAt: Date.now() };
-        if (buses.length > 0) return snap;
+        if (buses.length > 0) {
+          state.offline = false;
+          return snap;
+        }
         if (!fallback) fallback = snap;
-      } catch (_) {}
+      } catch (err) {
+        state.offline = !navigator.onLine || err instanceof TypeError;
+      }
     }
+    if (fallback) state.offline = false;
     return fallback;
   }
 
@@ -555,8 +567,8 @@
     const cutoff = Date.now() + state.serverOffsetMs - C.MAX_FIX_AGE_MS;
     state.buses = state.buses.filter((b) => b.fixAtMs >= cutoff);
     state.fetching = false;
-    state.error = 'Não foi possível atualizar o GPS agora' +
-      (state.buses.length ? ' — mostrando a última leitura.' : '.');
+    state.error = (state.offline ? 'Sem internet' : 'O GPS da Prefeitura não respondeu') +
+      (state.buses.length ? ', mostrando a última leitura.' : '.');
     render();
     return 'fail';
   }
@@ -891,7 +903,7 @@
     const serverNow = Date.now() + state.serverOffsetMs;
     const items = line
       ? state.buses
-        .filter((b) => serverNow - b.fixAtMs <= C.MAX_FIX_AGE_MS && C.goesTo(state.selectedLine, b.dirIndex, state.selectedDirIndex))
+        .filter((b) => (!b.idle || b.id === state.selectedBusId) && serverNow - b.fixAtMs <= C.MAX_FIX_AGE_MS && C.goesTo(state.selectedLine, b.dirIndex, state.selectedDirIndex))
         .map((bus) => ({ line, bus, pinned: C.isBusPinned(state.pinnedBuses, bus.id) }))
       : state.overlay === 'line' ? [] : overviewItems();
     const routes = line
@@ -905,18 +917,50 @@
       geometry: { type: 'LineString', coordinates: dir.geometry.points.map((p) => [p.lon, p.lat]) },
     })));
     setData('stops', shown.flatMap((dir) => dir.stops.map((s) => point(s, { color, selected: s.id === state.selectedStopId }))));
-    setData('buses', items.map(({ line: own, bus, pinned }) => {
+    state.mapItems = items;
+    drawBuses(true);
+  }
+
+  function drawBuses(force) {
+    const serverNow = Date.now() + state.serverOffsetMs;
+    const pixelM = 78271.5 * Math.cos(RIO.lat * Math.PI / 180) / 2 ** state.map.getZoom();
+    const still = state.stillMap.matches;
+    const next = new Map();
+    let moved = force;
+    for (const { line, bus } of state.mapItems) {
+      const reading = { lat: bus.lat, lon: bus.lon, alongM: null, headingDeg: bus.headingDeg };
+      const target = { ...(still ? reading : C.estimatePosition(line, bus, serverNow)), dirIndex: bus.dirIndex };
+      const before = state.shownBuses.get(bus.id);
+      const spot = still ? target : C.glide(before, target);
+      next.set(bus.id, spot);
+      const drawn = state.drawnBuses.get(bus.id);
+      if (!drawn || C.haversineM(drawn, spot) > pixelM / 2) moved = true;
+    }
+    state.shownBuses = next;
+    if (!moved) return;
+    state.drawnBuses = next;
+    state.map.getSource('buses').setData({ type: 'FeatureCollection', features: state.mapItems.map(({ line: own, bus, pinned }) => {
+      const spot = next.get(bus.id);
       const selected = bus.id === state.selectedBusId;
       const icon = busIcon({
         color: lineColors(own.code).color,
         code: own.code,
-        pointed: bus.headingDeg != null,
+        pointed: spot.headingDeg != null,
         selected,
         pinned,
         silent: C.isSilent(bus, serverNow),
       });
-      return point(bus, { icon, heading: state.showNumbers ? 0 : bus.headingDeg || 0, line: own.code, bus: bus.id, order: selected ? 2 : pinned ? 1 : 0 });
-    }));
+      return {
+        type: 'Feature',
+        properties: { icon, heading: state.showNumbers ? 0 : spot.headingDeg || 0, line: own.code, bus: bus.id, order: selected ? 2 : pinned ? 1 : 0 },
+        geometry: { type: 'Point', coordinates: [spot.lon, spot.lat] },
+      };
+    }) });
+  }
+
+  function keepMoving() {
+    if (!state.mapReady || document.visibilityState === 'hidden' || state.stillMap.matches || !state.mapItems.length) return;
+    drawBuses(false);
   }
 
   /* ---------- renderização ---------- */
@@ -978,7 +1022,22 @@
     </div>`;
   }
 
+  function emptyText(line, buses) {
+    const dirs = shownDirs();
+    return C.whyEmpty({
+      code: line.code,
+      dirs,
+      where: dirs.length === line.dirs.length ? 'desta linha' : 'para esse destino',
+      resting: buses.filter((b) => b.idle).length,
+      offline: state.offline && !!state.error,
+      failed: !!state.error,
+      nowMs: Date.now() + state.serverOffsetMs,
+    });
+  }
+
   function busPlace(b) {
+    if (b.idle === 'garage') return 'Na garagem';
+    if (b.idle) return 'Fora do trajeto, sem rodar a linha';
     if (b.nextStop) return `A ${formatDistance(b.distanceToNextStopM || 0)} de ${b.nextStop.name}`;
     return b.dirIndex == null ? 'Destino ainda não confirmado' : 'Fora do trajeto';
   }
@@ -1002,10 +1061,15 @@
     const serverNow = Date.now() + state.serverOffsetMs;
     const pinnedChip = (pin) => {
       const entry = state.live.get(pin.line);
-      const silent = (home || pin.line === state.selectedCode) && entry && !entry.buses.some((b) => b.id === pin.id && !C.isSilent(b, serverNow));
-      return chip(pin.line, 'open-pinned', `data-id="${esc(pin.id)}"${silent ? ' data-silent' : ''}`, `Ônibus ${pin.id}, linha ${pin.line}${silent ? ', sem sinal' : ''}`, true, pinnedFocus && pin.id === state.selectedBusId);
+      const silent = (home || pin.line === state.selectedCode) && entry && !entry.buses.some((b) => b.id === pin.id && !b.idle && !C.isSilent(b, serverNow));
+      return chip(pin.line, 'open-pinned', `data-id="${esc(pin.id)}"${silent ? ' data-silent' : ''}`, `Ônibus ${pin.id}, linha ${pin.line}${silent ? ', fora de circulação ou sem sinal' : ''}`, true, pinnedFocus && pin.id === state.selectedBusId);
     };
-    const lineChip = (code) => chip(code, 'select-line', '', `Linha ${code}`, false, focused && !pinnedFocus && code === state.selectedCode);
+    const lineChip = (code) => {
+      const entry = state.live.get(code);
+      const empty = home && entry && entry.fetchedAt && !entry.failed
+        && !entry.buses.some((b) => !b.idle && serverNow - b.fixAtMs <= C.MAX_FIX_AGE_MS && C.goesTo(entry.line, b.dirIndex, state.dirChoice[code]));
+      return chip(code, 'select-line', empty ? 'data-silent' : '', `Linha ${code}${empty ? ', nenhum ônibus agora' : ''}`, false, focused && !pinnedFocus && code === state.selectedCode);
+    };
     const loose = focused && !pinnedFocus && !state.favorites.includes(state.selectedCode);
     rail.innerHTML = state.pinnedBuses.map(pinnedChip).join('')
       + state.favorites.map(lineChip).join('')
@@ -1023,7 +1087,9 @@
     const dirs = line ? line.dirs : [];
     const headsign = (index) => (dirs[index] && dirs[index].headsign ? `Para ${dirs[index].headsign}` : '');
     const title = !line ? 'Abrindo a linha…' : (bus && headsign(bus.dirIndex)) || line.name || `Linha ${line.code}`;
-    const where = state.error ? 'Sem atualização agora' : bus ? busPlace(bus) : pinnedFocus ? 'Sem sinal agora' : '';
+    const running = line && state.buses.some((b) => !b.idle && C.goesTo(line, b.dirIndex, state.selectedDirIndex));
+    const where = bus ? busPlace(bus) : pinnedFocus && !state.error ? 'Sem sinal agora' : '';
+    const reason = state.error || (line && !pinnedFocus && !running && !state.fetching ? emptyText(line, state.buses) : '');
     const saved = pinnedFocus || state.favorites.includes(state.selectedCode);
     const pinAction = pinnedFocus ? `data-action="toggle-bus-pin" data-id="${esc(state.selectedBusId)}"` : 'data-action="toggle-fav"';
     card.innerHTML = `<div class="sheet-head">
@@ -1031,6 +1097,7 @@
         <button class="round" type="button" data-action="show-details" aria-label="Ver ônibus e paradas"${line ? '' : ' disabled'}>${icon('list')}</button>
         <button class="round" type="button" ${pinAction} data-code="${esc(state.selectedCode)}"${saved ? ' data-leave' : ''} aria-label="${saved ? 'Remover' : 'Fixar'}">${icon(saved ? 'trash' : 'pushpin-empty')}</button>
       </div>
+      ${reason ? `<p class="reason">${esc(reason)}</p>` : ''}
       ${line && !pinnedFocus ? destinationPicker(line) : ''}`;
   }
 
@@ -1064,10 +1131,12 @@
     const shown = shownDirs();
     const showsBoth = shown.length > 1;
     const serverNow = Date.now() + state.serverOffsetMs;
-    const liveBuses = state.buses.filter((b) => serverNow - b.fixAtMs <= C.MAX_FIX_AGE_MS);
+    const recent = state.buses.filter((b) => serverNow - b.fixAtMs <= C.MAX_FIX_AGE_MS);
+    const liveBuses = recent.filter((b) => !b.idle);
+    const resting = recent.length - liveBuses.length;
     const dirBuses = liveBuses.filter((b) => C.goesTo(line, b.dirIndex, state.selectedDirIndex));
     const fav = state.favorites.includes(line.code);
-    const errorHtml = state.error
+    const errorHtml = state.error && dirBuses.length
       ? `<div class="error-banner"><span>${esc(state.error)}</span><button class="icon-btn" type="button" data-action="clear-error" aria-label="Fechar aviso">${icon('close')}</button></div>`
       : '';
 
@@ -1080,7 +1149,7 @@
     let content;
     if (state.lineTab === 0) {
       if (!dirBuses.length) {
-        content = `<p class="message">${state.fetching ? 'Procurando ônibus na rua…' : `Nenhum ônibus ${showsBoth ? 'desta linha' : 'para esse destino'} está transmitindo agora.`}</p>`;
+        content = `<p class="message">${state.fetching ? 'Procurando ônibus na rua…' : emptyText(line, recent)}</p>`;
       } else {
         content = `<div class="scroll list">${dirBuses.map((b) => {
           const pinned = C.isBusPinned(state.pinnedBuses, b.id);
@@ -1095,7 +1164,7 @@
             </button>
             ${pinButton(pinned, 'toggle-bus-pin', `data-code="${esc(line.code)}" data-id="${esc(b.id)}"`, `ônibus ${b.id}`)}
           </div>`;
-        }).join('')}</div>`;
+        }).join('')}${resting ? `<p class="message">${C.restingText(resting, true)}</p>` : ''}</div>`;
       }
     } else if (!shown.some((dir) => dir.stops.length)) {
       content = '<p class="message">Sem paradas cadastradas para esse destino.</p>';
@@ -1193,6 +1262,8 @@
       ${option('showNumbers', 'Mostrar o número da linha', 'Troca a gota, que aponta a direção, pelo número.')}
       <h2>Ônibus sem sinal</h2>
       <p>Depois de 2 minutos sem GPS, o ônibus fica vazado no mapa e aparece como sem sinal. Ele pode já ter passado do lugar mostrado ou estar atrasado. Depois de 10 minutos, sai do mapa.</p>
+      <p>Entre uma leitura do GPS e outra, o mapa move o ônibus pelo trajeto na velocidade recente dele. É uma estimativa: a hora ao lado de cada ônibus é a da última leitura de verdade.</p>
+      <p>Ônibus na garagem ou parado fora do trajeto não aparece no mapa.</p>
       <h2>Versão ${APP_VERSION}</h2>
       <p>Ônibus do município do Rio de Janeiro em tempo real, sem anúncios, sem cadastro e sem rastreamento.</p>
       <p>Mostramos paradas e distância, sem inventar minutos. A idade do dado aparece em cada ônibus.</p>
@@ -1401,6 +1472,14 @@
       else if (state.overlay === 'line') closeLine();
     });
 
+    const resume = () => {
+      if (state.selectedLine) {
+        startPolling(state.selectedLine);
+      } else if (state.overlay !== 'line') {
+        startOverview();
+      }
+    };
+    window.addEventListener('online', resume);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         stopPolling();
@@ -1409,11 +1488,7 @@
         return;
       }
       watchUser();
-      if (state.selectedLine) {
-        startPolling(state.selectedLine);
-      } else if (state.overlay !== 'line') {
-        startOverview();
-      }
+      resume();
     });
 
     if ('serviceWorker' in navigator) {
@@ -1430,6 +1505,7 @@
     const observer = new ResizeObserver(applyInsets);
     document.querySelectorAll('.sheet').forEach((el) => observer.observe(el));
     setInterval(updateAges, 1000);
+    setInterval(keepMoving, 250);
     render();
     requestAnimationFrame(() => setTimeout(initMap));
     watchUser();

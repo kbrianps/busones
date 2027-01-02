@@ -46,6 +46,7 @@ data class BusonesUiState(
     val buses: List<Bus> = emptyList(),
     val fetching: Boolean = false,
     val error: String? = null,
+    val offline: Boolean = false,
     val notice: String? = null,
     val serverOffsetMs: Long = 0L,
     val lastFetchedAtMs: Long? = null,

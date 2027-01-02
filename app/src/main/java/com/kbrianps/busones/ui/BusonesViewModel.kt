@@ -46,6 +46,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+import java.net.UnknownHostException
 
 class BusonesViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = AppGraph(app)
@@ -200,7 +201,7 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
             while (isActive) {
                 coroutineScope { codes.forEach { code -> launch { refreshWatched(code) } } }
                 if (!overviewFitted) fitOverview()
-                delay(15_000L)
+                delay(10_000L)
             }
         }
     }
@@ -244,7 +245,7 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
         pollJob = viewModelScope.launch {
             var failures = 0
             while (isActive && _state.value.selectedLine?.code == line.code) {
-                var nextDelayMs = 15_000L
+                var nextDelayMs = 10_000L
                 _state.update { it.copy(fetching = true) }
                 try {
                     val snap = withContext(Dispatchers.IO) { repo.fetchLine(line, _state.value.buses) }
@@ -268,8 +269,9 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
                     if (_state.value.selectedLine?.code != line.code) break
+                    val offline = t is UnknownHostException
                     failures++
                     _state.update { old ->
                         val cutoff = System.currentTimeMillis() + old.serverOffsetMs - MAX_FIX_AGE_MS
@@ -277,8 +279,9 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
                         old.copy(
                             buses = alive,
                             fetching = false,
-                            error = "Não foi possível atualizar o GPS agora" +
-                                if (alive.isNotEmpty()) " — mostrando a última leitura." else ".",
+                            offline = offline,
+                            error = (if (offline) "Sem internet" else "O GPS da Prefeitura não respondeu") +
+                                if (alive.isNotEmpty()) ", mostrando a última leitura." else ".",
                         )
                     }
                 }

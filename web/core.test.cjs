@@ -154,4 +154,45 @@ for (const file of ['index.html', 'style.css', 'app.js', 'core.js']) {
   assert.ok(require('node:fs').readFileSync(`${__dirname}/${file}`, 'utf8').includes(`busones-${release}`), `${file} sem a versão ${release}`);
 }
 
-console.log('core web: 9 grupos de testes OK');
+const street = C.buildGeometry([{ lat: -22.90, lon: -43.20 }, { lat: -22.90, lon: -43.10 }]);
+const road = { code: '11', dirs: [{ index: 0, dirId: 0, shapeId: 's', geometry: street, stops: [] }] };
+const seen = (lat, lon, speedKmh, secondsAgo = 10, previous = []) => C.cleanBuses(road, ['11'], [{
+  id: 'x', vendor: '', mode: 'onibus', service: '11', sentido: 'ida', lat, lon, speedKmh, bearingDeg: null, shapeId: '', directionId: 0, fixAtMs: now - secondsAgo * 1000, quality: '',
+}], now, undefined, previous)[0];
+assert.equal(seen(-22.90, -43.15, 0).idle, null);
+assert.equal(seen(-22.904, -43.15, 0).idle, 'away');
+assert.equal(seen(-22.904, -43.15, 30).idle, null);
+assert.equal(seen(-22.904, -43.15, 30).alongM, null);
+assert.equal(seen(-22.95, -43.15, 30).idle, 'away');
+assert.equal(seen(-22.902, -43.20, 0).idle, null);
+assert.equal(seen(-22.904, -43.15, 0, 10, [seen(-22.904, -43.15, 30, 100)]).idle, null);
+assert.equal(seen(-22.904, -43.15, 0, 10, [seen(-22.904, -43.15, 30, 300)]).idle, 'away');
+assert.equal(seen(-22.952, -43.349, 0).idle, 'garage');
+
+const rolling = seen(-22.90, -43.15, 36, 20);
+assert.ok(Math.abs(C.estimatePosition(road, rolling, now).alongM - rolling.alongM - 180) < 1);
+assert.ok(Math.abs(C.estimatePosition(road, rolling, now + 3600000).alongM - rolling.alongM - 810) < 1);
+assert.equal(C.estimatePosition(road, seen(-22.90, -43.10, 60), now).alongM, street.totalM);
+const halted = seen(-22.90, -43.15, 0, 10);
+assert.equal(C.estimatePosition(road, halted, now).alongM, halted.alongM);
+const ahead = { dirIndex: 0, lat: -22.90, lon: -43.1496, alongM: halted.alongM + 41 };
+const behind = { dirIndex: 0, lat: -22.90, lon: -43.15, alongM: halted.alongM };
+assert.equal(C.glide(ahead, behind), ahead);
+assert.ok(C.glide(behind, ahead).alongM > behind.alongM && C.glide(behind, ahead).alongM < ahead.alongM);
+assert.equal(C.glide(null, ahead), ahead);
+
+const rio = (text) => Date.parse(`${text}:00-03:00`);
+const day = (text) => C.serviceDay(rio(text) - 3 * 3600000);
+assert.deepEqual(['2027-01-04T12:00', '2027-01-02T12:00', '2027-01-03T12:00', '2027-01-01T12:00', '2027-02-09T12:00', '2027-03-26T12:00', '2027-05-27T12:00'].map(day), [0, 1, 2, 2, 2, 2, 2]);
+const night = [{ freq: [[0, 5, 23, 15], [1, 6, 22, 30]] }];
+const why = (text, extra = {}) => C.whyEmpty({ code: '11', dirs: night, where: 'desta linha', resting: 0, nowMs: rio(text), ...extra });
+assert.match(why('2027-01-04T04:10'), /Volta às 5h/);
+assert.match(why('2027-01-04T23:10'), /Volta amanhã às 5h/);
+assert.match(why('2027-01-02T23:10'), /Volta segunda às 5h/);
+assert.match(why('2027-01-04T12:00'), /um a cada 15 min/);
+assert.match(why('2027-01-04T12:00', { resting: 1 }), /Um está na garagem/);
+assert.match(why('2027-01-04T12:00', { offline: true, failed: true }), /^Sem internet/);
+assert.match(why('2027-01-04T12:00', { failed: true }), /Prefeitura não respondeu/);
+assert.equal(why('2027-01-04T12:00', { dirs: [{}] }), 'Nenhum ônibus desta linha está transmitindo agora.');
+
+console.log('core web: 12 grupos de testes OK');

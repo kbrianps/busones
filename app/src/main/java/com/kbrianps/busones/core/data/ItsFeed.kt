@@ -137,16 +137,18 @@ fun cleanBuses(
         if (age < -60_000L) continue // relógio absurdo no futuro
         val dirIndex = lineDirForBus(line, f.shapeId, f.directionId, f.sentido, f.lat, f.lon)
         val dir = line?.dirs?.getOrNull(dirIndex ?: -1)
+        val prev = previousById[f.id]
         var alongM: Double? = null
+        var routeM: Double? = null
         var nextStop = null as com.kbrianps.busones.core.model.StopItem?
         var mToNext: Double? = null
         var stopsTo: Int? = null
         if (dir != null && dir.geometry.points.size >= 2) {
-            val prev = previousById[f.id]
             val prevAlong = if (prev != null && prev.dirIndex == dirIndex) prev.alongM else null
             val proj = dir.geometry.project(f.lat, f.lon, prevAlong)
-            if (proj != null && proj.distanceM <= 1_500.0) {
+            if (proj != null && onRoute(dir.geometry, proj.alongM, proj.distanceM)) {
                 alongM = proj.alongM
+                routeM = proj.distanceM
                 val next = nextStopAlong(dir.stops, alongM)
                 if (next != null) {
                     nextStop = next.first
@@ -155,6 +157,8 @@ fun cleanBuses(
                 }
             }
         }
+        val moving = f.speedKmh == null || f.speedKmh > STOPPED_KMH
+        val movedAtMs = if (moving) f.fixAtMs else prev?.movedAtMs ?: 0L
         out.add(
             Bus(
                 id = f.id,
@@ -175,6 +179,10 @@ fun cleanBuses(
                 distanceToNextStopM = mToNext,
                 stopsToNext = stopsTo,
                 headingDeg = if (dir != null && alongM != null) headingAlong(dir.geometry, alongM) else null,
+                routeM = routeM,
+                paceMs = paceMs(f, alongM, dirIndex, prev),
+                movedAtMs = movedAtMs,
+                idle = restingPlace(line, f, movedAtMs),
             )
         )
     }

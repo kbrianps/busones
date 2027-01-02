@@ -83,7 +83,7 @@ fun SettingsScreen(
                 HorizontalDivider(Modifier.padding(vertical = 16.dp))
                 SectionTitle("Ônibus sem sinal")
                 Text(
-                    text = "Depois de 2 minutos sem GPS, o ônibus fica vazado no mapa e aparece como sem sinal. Ele pode já ter passado do lugar mostrado ou estar atrasado. Depois de 10 minutos, sai do mapa.",
+                    text = "Depois de 2 minutos sem GPS, o ônibus fica vazado no mapa e aparece como sem sinal. Ele pode já ter passado do lugar mostrado ou estar atrasado. Depois de 10 minutos, sai do mapa.\n\nEntre uma leitura do GPS e outra, o mapa move o ônibus pelo trajeto na velocidade recente dele. É uma estimativa: a hora ao lado de cada ônibus é a da última leitura de verdade.\n\nÔnibus na garagem ou parado fora do trajeto não aparece no mapa.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
