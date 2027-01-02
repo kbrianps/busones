@@ -5,8 +5,8 @@
   'use strict';
 
   const C = window.BusonesCore;
-  const APP_VERSION = '0.4.0';
-  document.documentElement.dataset.app = 'busones-0.4.0';
+  const APP_VERSION = '0.5.0';
+  document.documentElement.dataset.app = 'busones-0.5.0';
   const MAX_FAV = 9;
   const MAX_PINNED_BUSES = 3;
   const NEARBY_RADIUS_M = 700;
@@ -48,6 +48,10 @@
     selectedStopId: null,
     lineTab: 0,
     nearbyStops: [],
+    place: null,
+    stopGroups: null,
+    stopSuggestions: [],
+    stopsFirst: false,
     nearbyLoading: false,
     userLocation: null,
     notice: null,
@@ -258,12 +262,53 @@
       ]).then(([stops, stopLines]) => {
         state.stops = stops;
         state.stopLines = stopLines;
+        state.stopGroups = C.stopGroups(stops, stopLines);
       }).catch((err) => {
         state.nearbyDataPromise = null;
         throw err;
       });
     }
     return state.nearbyDataPromise;
+  }
+
+  function updateSuggestions() {
+    const query = state.query;
+    state.suggestions = query.trim() ? C.matchLines(state.catalog, query, 25) : [];
+    state.stopSuggestions = state.stopGroups ? C.matchStops(state.stopGroups, query) : [];
+    state.stopsFirst = C.stopsFirst(state.suggestions, query);
+    if (!state.stopGroups && query.trim().length >= 3) {
+      loadNearbyData().then(() => {
+        if (!state.query) return;
+        updateSuggestions();
+        renderTop();
+      }, () => {});
+    }
+  }
+
+  async function showPlace(lat, lon, name) {
+    const place = { lat, lon, name };
+    state.place = place;
+    state.overlay = 'nearby';
+    state.nearbyLoading = !state.stops;
+    state.nearbyStops = [];
+    state.query = '';
+    state.suggestions = [];
+    state.stopSuggestions = [];
+    state.notice = null;
+    try {
+      if (!state.stops) render();
+      await loadNearbyData();
+      if (state.place !== place) return;
+      state.nearbyStops = computeNearby(lat, lon);
+    } catch (_) {
+      if (state.place !== place) return;
+      closeNearby();
+      setNotice('Não consegui carregar os pontos próximos.');
+      return;
+    }
+    state.nearbyLoading = false;
+    render();
+    centerOn(lat, lon, 14.6);
   }
 
   function computeNearby(lat, lon) {
@@ -280,7 +325,7 @@
       out.push({ id, name: String(s[3] || 'Ponto sem nome'), lat: slat, lon: slon, distanceM: d, lines });
     }
     out.sort((a, b) => a.distanceM - b.distanceM);
-    return out.slice(0, 20);
+    return C.mergeSameName(out).slice(0, 20);
   }
 
   /* ---------- linha selecionada e feed ao vivo ---------- */
@@ -585,14 +630,41 @@
       state.mapReady = true;
       renderMap();
       renderUser();
+      renderPlace();
       if (state.pendingCamera) state.pendingCamera();
       state.pendingCamera = null;
     });
+    let pressTimer = 0;
+    let pressAt = null;
+    let held = false;
+    const canvas = map.getCanvasContainer();
+    const cancelPress = () => clearTimeout(pressTimer);
+    canvas.addEventListener('pointerdown', (e) => {
+      cancelPress();
+      if (!e.isPrimary || e.button !== 0) return;
+      held = false;
+      const box = canvas.getBoundingClientRect();
+      pressAt = [e.clientX - box.left, e.clientY - box.top];
+      const start = pressAt;
+      pressTimer = setTimeout(() => {
+        held = true;
+        const { lat, lng } = map.unproject(start);
+        showPlace(lat, lng, '');
+      }, 500);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      const box = canvas.getBoundingClientRect();
+      if (pressAt && Math.hypot(e.clientX - box.left - pressAt[0], e.clientY - box.top - pressAt[1]) > 8) cancelPress();
+    });
+    for (const name of ['pointerup', 'pointercancel', 'pointerleave']) canvas.addEventListener(name, cancelPress);
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     map.on('click', (e) => {
+      if (held) return;
       const { x, y } = e.point;
       const hit = map.queryRenderedFeatures([[x - 10, y - 10], [x + 10, y + 10]], { layers: ['buses'] })[0];
       if (!hit) {
         if (state.overlay === 'line' && !state.details) closeLine();
+        if (state.overlay === 'nearby') showPlace(e.lngLat.lat, e.lngLat.lng, '');
         return;
       }
       if (state.selectedLine) selectBus(hit.properties.bus);
@@ -604,7 +676,7 @@
 
   function addLiveLayers(map) {
     const data = { type: 'FeatureCollection', features: [] };
-    for (const id of ['route', 'stops', 'user', 'buses']) map.addSource(id, { type: 'geojson', data });
+    for (const id of ['route', 'stops', 'place', 'user', 'buses']) map.addSource(id, { type: 'geojson', data });
     const color = ['get', 'color'];
     map.addLayer({
       id: 'route', type: 'line', source: 'route',
@@ -631,7 +703,14 @@
         'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.72, 13, 0.9, 15, 1.1],
       },
     });
-    map.addImage('user-pin', userPin(), { pixelRatio: 3 });
+    map.addImage('user-pin', uprightPin('#E0282E'), { pixelRatio: 3 });
+    map.addImage('place-pin', uprightPin('#10222E'), { pixelRatio: 3 });
+    map.addLayer({
+      id: 'place',
+      type: 'symbol',
+      source: 'place',
+      layout: { 'icon-image': 'place-pin', 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+    });
     map.addLayer({
       id: 'user',
       type: 'symbol',
@@ -640,7 +719,7 @@
     });
   }
 
-  function userPin() {
+  function uprightPin(color) {
     const canvas = document.createElement('canvas');
     canvas.width = 108;
     canvas.height = 135;
@@ -648,7 +727,7 @@
     ctx.scale(3, 3);
     ctx.translate(18, 17);
     tracePointed(ctx, 13, -25);
-    paintShape(ctx, '#E0282E', '#FFFFFF');
+    paintShape(ctx, color, '#FFFFFF');
     dot(ctx, 5, '#FFFFFF');
     return ctx.getImageData(0, 0, canvas.width, canvas.height);
   }
@@ -787,6 +866,15 @@
     return line.dirs.filter((_, index) => C.goesTo(line, index, state.selectedDirIndex));
   }
 
+  function renderPlace() {
+    if (!state.mapReady) return;
+    const place = state.overlay === 'nearby' ? state.place : null;
+    state.map.getSource('place').setData({
+      type: 'FeatureCollection',
+      features: place ? [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [place.lon, place.lat] } }] : [],
+    });
+  }
+
   function renderUser() {
     if (!state.mapReady || !state.userLocation) return;
     const { lat, lon } = state.userLocation;
@@ -844,16 +932,22 @@
       suggestions.hidden = false;
       if (!state.catalogReady) {
         suggestions.innerHTML = '<p class="message">Carregando as linhas do Rio…</p>';
-      } else if (!state.suggestions.length) {
-        suggestions.innerHTML = `<p class="message">Nenhuma linha com “${esc(state.query)}”. Tente o número ou um bairro do trajeto.</p>`;
+      } else if (!state.suggestions.length && !state.stopSuggestions.length) {
+        suggestions.innerHTML = `<p class="message">Nada com “${esc(state.query)}”. Tente o número da linha ou o nome de um ponto.</p>`;
       } else {
-        suggestions.innerHTML = state.suggestions.map((line) => {
+        const lines = state.suggestions.map((line) => {
           return `<div class="suggestion">
             <button class="suggestion-main" type="button" data-action="search-line" data-code="${esc(line.code)}">
               ${summaryBadge(line.code)}<span class="name">${esc(line.name)}</span>
             </button>
           </div>`;
         }).join('');
+        const stops = state.stopSuggestions.map((stop) => `<div class="suggestion">
+            <button class="suggestion-main" type="button" data-action="open-stop" data-id="${esc(stop.id)}">
+              <span class="stop-mark">${icon('stop')}</span><span class="name">${esc(stop.name)}<small>${esc(C.linesPreview(stop.lines))}</small></span>
+            </button>
+          </div>`).join('');
+        suggestions.innerHTML = state.stopsFirst ? stops + lines : lines + stops;
       }
     } else {
       suggestions.hidden = true;
@@ -1054,9 +1148,9 @@
     sheet.hidden = false;
     let body;
     if (state.nearbyLoading) {
-      body = '<p class="message">Procurando pontos em volta de você…</p>';
+      body = '<p class="message">Procurando os pontos…</p>';
     } else if (!state.nearbyStops.length) {
-      body = '<p class="message">Nenhum ponto com linhas em até 700 m. Busque a linha pelo número.</p>';
+      body = '<p class="message">Nenhum ponto de ônibus em até 700 m. Toque em outro lugar do mapa.</p>';
     } else {
       body = `<div class="scroll nearby">${state.nearbyStops.map((stop) => {
         const badges = stop.lines.map((code) => {
@@ -1072,7 +1166,7 @@
       }).join('')}</div>`;
     }
     sheet.innerHTML = `<div class="sheet-head">
-        <h2>Perto de você<small>Pontos em até 700 m</small></h2>
+        <h2>${!state.place ? 'Perto de você' : state.place.name ? `Perto de ${esc(state.place.name)}` : 'Perto deste lugar'}<small>Até 700 m. Toque no mapa para mudar.</small></h2>
         <button class="round" type="button" data-action="close-nearby" aria-label="Fechar">${icon('close')}</button>
       </div>
       ${body}`;
@@ -1119,6 +1213,7 @@
     renderHome();
     renderLineSheet();
     renderNearby();
+    renderPlace();
     renderSettings();
     renderMap();
     updateAges();
@@ -1161,12 +1256,14 @@
       setNotice('Geolocalização indisponível neste navegador.');
       return;
     }
+    state.place = null;
     state.overlay = 'nearby';
     state.nearbyLoading = true;
     state.nearbyStops = [];
     state.notice = null;
     render();
     navigator.geolocation.getCurrentPosition(async (pos) => {
+      if (state.place) return;
       const lat = pos.coords.latitude, lon = pos.coords.longitude;
       state.userLocation = { lat, lon };
       renderUser();
@@ -1187,16 +1284,18 @@
       render();
       centerOn(lat, lon, 14.6);
     }, (err) => {
+      if (state.place) return;
       state.nearbyLoading = false;
       state.overlay = state.selectedLine ? 'line' : 'none';
       setNotice(err && err.code === 1
-        ? 'Permita a localização para ver os pontos mais próximos. O GPS fica só no aparelho.'
+        ? 'Sem a localização, busque um ponto pelo nome ou segure o dedo no mapa.'
         : 'Não consegui obter sua localização agora.');
       render();
     }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
   }
 
   function closeNearby() {
+    state.place = null;
     state.overlay = state.selectedLine ? 'line' : 'none';
     render();
   }
@@ -1211,8 +1310,16 @@
   }
 
   /* ---------- eventos ---------- */
+  function openStop(id) {
+    const stop = state.stopSuggestions.find((g) => g.id === id);
+    if (stop) showPlace(stop.lat, stop.lon, stop.name);
+    $('#search-field').blur();
+  }
+
   function submitSearch() {
-    if (state.suggestions.length) {
+    if (state.stopSuggestions.length && (state.stopsFirst || !state.suggestions.length)) {
+      openStop(state.stopSuggestions[0].id);
+    } else if (state.suggestions.length) {
       searchLine(state.suggestions[0].code);
     } else if (state.query.trim()) {
       const exact = state.catalog.find((l) => l.code.toLowerCase() === state.query.trim().toLowerCase());
@@ -1224,7 +1331,7 @@
     const field = $('#search-field');
     field.addEventListener('input', () => {
       state.query = field.value;
-      state.suggestions = state.query.trim() ? C.matchLines(state.catalog, state.query, 25) : [];
+      updateSuggestions();
       renderTop();
     });
     field.addEventListener('keydown', (e) => {
@@ -1250,6 +1357,7 @@
           selectLine(code);
           break;
         case 'search-line': searchLine(code); break;
+        case 'open-stop': openStop(target.dataset.id); break;
         case 'toggle-fav':
           e.preventDefault();
           e.stopPropagation();

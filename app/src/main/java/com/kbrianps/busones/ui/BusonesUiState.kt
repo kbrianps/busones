@@ -1,5 +1,6 @@
 package com.kbrianps.busones.ui
 
+import com.kbrianps.busones.core.model.StopGroup
 import androidx.compose.ui.graphics.Color
 import com.kbrianps.busones.core.data.LINE_PALETTE
 import com.kbrianps.busones.core.data.LiveLine
@@ -12,6 +13,8 @@ import com.kbrianps.busones.core.model.Pt
 import com.kbrianps.busones.core.model.StopNearby
 
 enum class Overlay { NONE, LINE, NEARBY, SETTINGS }
+
+data class Place(val at: Pt, val name: String)
 
 data class MapCommand(
     val kind: Kind,
@@ -29,6 +32,8 @@ data class BusonesUiState(
     val catalog: List<LineSummary> = emptyList(),
     val query: String = "",
     val suggestions: List<LineSummary> = emptyList(),
+    val stopSuggestions: List<StopGroup> = emptyList(),
+    val stopsFirst: Boolean = false,
     val favorites: List<String> = emptyList(),
     val pinnedBuses: List<PinnedBus> = emptyList(),
     val dirChoice: Map<String, Int> = emptyMap(),
@@ -52,6 +57,7 @@ data class BusonesUiState(
     val selectedStopId: String? = null,
     val nearbyStops: List<StopNearby> = emptyList(),
     val nearbyLoading: Boolean = false,
+    val place: Place? = null,
     val userLocation: Pt? = null,
     val mapCommand: MapCommand? = null,
     val lineTab: Int = 0,

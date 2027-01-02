@@ -49,6 +49,15 @@ data class LineDetail(
     val dirs: List<LineDir>,
 )
 
+data class StopGroup(
+    val id: String,
+    val key: String,
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    val lines: List<String>,
+)
+
 data class StopNearby(
     val id: String,
     val name: String,

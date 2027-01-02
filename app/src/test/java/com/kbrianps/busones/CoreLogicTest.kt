@@ -1,5 +1,10 @@
 package com.kbrianps.busones
 
+import com.kbrianps.busones.core.data.stopGroups
+import com.kbrianps.busones.core.data.mergeSameName
+import com.kbrianps.busones.core.model.StopNearby
+import com.kbrianps.busones.core.data.matchStops
+import com.kbrianps.busones.core.data.linesPreview
 import com.kbrianps.busones.core.data.LiveLine
 import com.kbrianps.busones.core.data.PinnedBus
 import com.kbrianps.busones.core.data.RawFix
@@ -301,5 +306,25 @@ class CoreLogicTest {
         assertEquals(listOf(false, true, true, false), (0..3).map { brt.goesTo(it, 1) })
         assertTrue(brt.goesTo(0, null))
         assertTrue(brt.goesTo(null, 1))
+    }
+
+    @Test
+    fun stopSearchMergesNeighboursAndRanksByName() {
+        fun stop(id: String, lat: Double, name: String) = StopItem(id, lat, -43.2, name, 0.0, "")
+        val groups = stopGroups(
+            listOf(
+                stop("a", -22.9, "Praça da Bandeira"), stop("b", -22.901, "Praça da Bandeira"),
+                stop("c", -22.8, "Praça da Bandeira"), stop("d", -22.9, "Bandeira"), stop("e", -22.9, "Sem linha"),
+            ),
+            mapOf("a" to listOf("1", "2"), "b" to listOf("2", "3"), "c" to listOf("9"), "d" to listOf("4")),
+        )
+        assertEquals(listOf("1", "2", "3"), groups.first().lines)
+        assertEquals(listOf("d", "a", "c"), matchStops(groups, "BANDEIRA").map { it.id })
+        assertTrue(matchStops(groups, "ba").isEmpty())
+        val near = listOf("Central" to listOf("1"), "Sé" to listOf("3"), "CENTRAL" to listOf("1", "2"))
+            .mapIndexed { i, (name, lines) -> StopNearby("$i", name, 0.0, 0.0, i.toDouble(), lines) }
+        assertEquals(listOf("0" to listOf("1", "2"), "1" to listOf("3")), mergeSameName(near).map { it.id to it.lines })
+        assertEquals("Passa 1", linesPreview(listOf("1")))
+        assertEquals("Passam 1, 2, 3, 4 e mais 2", linesPreview(listOf("1", "2", "3", "4", "5", "6")))
     }
 }

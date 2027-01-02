@@ -106,6 +106,22 @@ live.set('312', { line: { code: '312', dirs: ends }, buses: [{ id: 'B1', dirInde
 live.get('474').buses[0].dirIndex = 1;
 const onlyBack = C.overviewBuses(live, ['312', '474'], pinned, { 312: 1, 474: 0 }, now);
 assert.deepEqual(onlyBack.map((o) => o.bus.id), ['B3', 'A1', 'A2']);
+const groups = C.stopGroups([
+  ['a', -22.9, -43.2, 'Praça da Bandeira', ''], ['b', -22.901, -43.2, 'Praça da Bandeira', ''],
+  ['c', -22.8, -43.3, 'Praça da Bandeira', ''], ['d', -22.9, -43.2, 'Bandeira', ''], ['e', -22.9, -43.2, 'Sem linha', ''],
+], { a: ['1', '2'], b: ['2', '3'], c: ['9'], d: ['4'] });
+assert.deepEqual(groups.map((g) => [g.id, g.lines]), [['a', ['1', '2', '3']], ['c', ['9']], ['d', ['4']]]);
+assert.deepEqual(C.matchStops(groups, 'BANDEIRA').map((g) => g.id), ['d', 'a', 'c']);
+assert.deepEqual(C.matchStops(groups, 'praca').map((g) => g.id), ['a', 'c']);
+assert.deepEqual(C.matchStops(groups, 'ba'), []);
+assert.deepEqual(
+  C.mergeSameName([{ name: 'Central', distanceM: 5, lines: ['1'] }, { name: 'Sé', distanceM: 6, lines: ['3'] }, { name: 'CENTRAL', distanceM: 9, lines: ['1', '2'] }]),
+  [{ name: 'Central', distanceM: 5, lines: ['1', '2'] }, { name: 'Sé', distanceM: 6, lines: ['3'] }],
+);
+assert.equal(C.stopsFirst([{ code: '474' }], '47'), false);
+assert.equal(C.stopsFirst([{ code: '474' }], 'jacaré'), true);
+assert.equal(C.linesPreview(['1']), 'Passa 1');
+assert.equal(C.linesPreview(['1', '2', '3', '4', '5', '6']), 'Passam 1, 2, 3, 4 e mais 2');
 const brt = { dirs: ['Terminal Gentileza', 'Penha', 'Penha', 'Terminal Gentileza'].map((headsign) => ({ headsign })) };
 assert.deepEqual(C.destinations(brt), [{ index: 0, name: 'Term. Gentileza' }, { index: 1, name: 'Penha' }]);
 assert.deepEqual([0, 1, 2, 3, null].map((i) => C.goesTo(brt, i, 1)), [false, true, true, false, true]);

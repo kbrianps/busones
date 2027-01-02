@@ -1,5 +1,10 @@
 package com.kbrianps.busones.ui.screens
 
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.kbrianps.busones.core.data.linesPreview
+import com.kbrianps.busones.core.model.Pt
+import com.kbrianps.busones.core.model.StopGroup
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -221,7 +226,12 @@ fun BusonesApp(vm: BusonesViewModel) {
                 onBusTap = { line, id -> if (state.selectedLine == null) vm.selectLine(line, id) else vm.selectBus(id) },
                 coveredBottomPx = if (state.overlay == Overlay.LINE && !state.details) cardHeight.toFloat() else 0f,
                 sheetOpen = state.details || state.overlay == Overlay.NEARBY,
-                onEmptyTap = { if (state.overlay == Overlay.LINE && !state.details) vm.closeLine() },
+                onEmptyTap = {
+                    if (state.overlay == Overlay.LINE && !state.details) vm.closeLine()
+                    if (state.overlay == Overlay.NEARBY) vm.showPlace(it)
+                },
+                onLongPress = { vm.showPlace(it) },
+                place = state.place?.at.takeIf { state.overlay == Overlay.NEARBY },
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -237,7 +247,12 @@ fun BusonesApp(vm: BusonesViewModel) {
                     query = state.query,
                     onQueryChange = vm::onQueryChange,
                     onClear = vm::clearQuery,
-                    onSearchSubmit = { state.suggestions.firstOrNull()?.let { vm.searchLine(it.code) } },
+                    onSearchSubmit = {
+                        val stop = state.stopSuggestions.firstOrNull()
+                        val line = state.suggestions.firstOrNull()
+                        if (stop != null && (state.stopsFirst || line == null)) vm.showPlace(Pt(stop.lat, stop.lon), stop.name)
+                        else if (line != null) vm.searchLine(line.code)
+                    },
                 )
                 if (state.query.isNotBlank()) {
                     SuggestionsCard(
@@ -245,6 +260,10 @@ fun BusonesApp(vm: BusonesViewModel) {
                         onSelect = {
                             focusManager.clearFocus()
                             vm.searchLine(it)
+                        },
+                        onStop = {
+                            focusManager.clearFocus()
+                            vm.showPlace(Pt(it.lat, it.lon), it.name)
                         },
                         modifier = Modifier.padding(top = 8.dp),
                     )
@@ -352,7 +371,7 @@ private fun SearchBar(
             Box(Modifier.weight(1f)) {
                 if (query.isEmpty()) {
                     Text(
-                        text = "Buscar linha",
+                        text = "Buscar linha ou ponto",
                         fontSize = 17.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -392,8 +411,14 @@ private fun SearchBar(
 private fun SuggestionsCard(
     state: BusonesUiState,
     onSelect: (String) -> Unit,
+    onStop: (StopGroup) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val list = rememberLazyListState()
+    LaunchedEffect(state.query, state.stopSuggestions) { list.scrollToItem(0) }
+    val stops: LazyListScope.() -> Unit = {
+        items(state.stopSuggestions, key = { "stop-${it.id}" }) { StopRow(it) { onStop(it) } }
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -409,17 +434,19 @@ private fun SuggestionsCard(
                 Spacer(Modifier.width(10.dp))
                 Text("Carregando linhas do Rio…", style = MaterialTheme.typography.bodyMedium)
             }
-            state.suggestions.isEmpty() -> Text(
-                text = "Nenhuma linha com “${state.query}”. Tente o número ou um bairro do trajeto.",
+            state.suggestions.isEmpty() && state.stopSuggestions.isEmpty() -> Text(
+                text = "Nada com “${state.query}”. Tente o número da linha ou o nome de um ponto.",
                 modifier = Modifier.padding(16.dp),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             else -> LazyColumn(
+                state = list,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 390.dp),
             ) {
+                if (state.stopsFirst) stops()
                 items(state.suggestions, key = { it.code }) { line ->
                     SearchRow(
                         line = line,
@@ -427,7 +454,39 @@ private fun SuggestionsCard(
                         onSelect = { onSelect(line.code) },
                     )
                 }
+                if (!state.stopsFirst) stops()
             }
+        }
+    }
+}
+
+@Composable
+private fun StopRow(stop: StopGroup, onSelect: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 49.dp, height = 28.dp)
+                .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(R.drawable.ic_spot), contentDescription = null, modifier = Modifier.size(18.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(stop.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = linesPreview(stop.lines),
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -640,7 +699,7 @@ private fun Welcome(maxLines: Int, onLocate: () -> Unit) {
     ) {
         Text("Suas linhas, juntas no mapa", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
         Text(
-            text = "Busque uma linha e ela fica no mapa. Dá para acompanhar até $maxLines de uma vez.",
+            text = "Busque uma linha e ela fica no mapa. Dá para acompanhar até $maxLines de uma vez.\n\nPara ver os pontos de um lugar, busque pelo nome ou segure o dedo no mapa.",
             fontSize = 15.sp,
             lineHeight = 21.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

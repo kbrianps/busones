@@ -1,5 +1,6 @@
 package com.kbrianps.busones.core.data
 
+import com.kbrianps.busones.core.model.StopGroup
 import com.kbrianps.busones.core.geo.haversineM
 import com.kbrianps.busones.core.model.Bus
 import com.kbrianps.busones.core.model.ItsSnapshot
@@ -14,6 +15,12 @@ class BusRepository(
 ) {
     @Volatile
     private var catalogCodes: Set<String>? = null
+
+    private val stops by lazy { gtfs.stops() }
+    private val stopLines by lazy { gtfs.stopLines() }
+    private val groups by lazy { stopGroups(stops, stopLines) }
+
+    fun searchStops(query: String): List<StopGroup> = matchStops(groups, query)
 
     fun lines(): List<LineSummary> = gtfs.lines()
 
@@ -53,18 +60,18 @@ class BusRepository(
     }
 
     fun nearbyStops(lat: Double, lon: Double, radiusM: Double = 700.0, limit: Int = 20): List<StopNearby> {
-        val linesByStop = gtfs.stopLines()
         val here = Pt(lat, lon)
-        return gtfs.stops().asSequence()
+        return stops.asSequence()
             .mapNotNull { stop ->
                 val d = haversineM(here, Pt(stop.lat, stop.lon))
                 if (d > radiusM) return@mapNotNull null
-                val served = linesByStop[stop.id].orEmpty()
+                val served = stopLines[stop.id].orEmpty()
                 if (served.isEmpty()) return@mapNotNull null
                 StopNearby(stop.id, stop.name.ifBlank { "Ponto sem nome" }, stop.lat, stop.lon, d, served)
             }
             .sortedBy { it.distanceM }
-            .take(limit)
             .toList()
+            .let(::mergeSameName)
+            .take(limit)
     }
 }

@@ -1,5 +1,5 @@
 :root {
-  --version: 'busones-0.4.0';
+  --version: 'busones-0.5.0';
   color-scheme: light;
   --ink: #10222E;
   --muted: #566672;
@@ -42,6 +42,10 @@ h1, h2, h3, p { margin: 0; }
 .suggestion { display: flex; align-items: center; padding-right: 6px; }
 .suggestion-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 7px 8px 7px 14px; }
 .suggestion .name { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggestion .name small { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.stop-mark { flex: none; width: 56px; height: 32px; display: grid; place-items: center; border-radius: 16px; background: var(--mist); }
+.stop-mark .icon { width: 20px; height: 20px; }
+#nearby-sheet h2 small { white-space: normal; }
 .message { padding: 14px 16px; color: var(--muted); font-size: 15px; line-height: 1.4; }
 .notice { background: var(--ink); color: #fff; border-radius: 26px; padding: 4px 4px 4px 20px; display: flex; align-items: center; font-size: 14px; line-height: 1.35; }
 .notice span { flex: 1; }

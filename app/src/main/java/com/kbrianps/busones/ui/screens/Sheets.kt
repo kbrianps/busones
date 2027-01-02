@@ -390,7 +390,10 @@ fun NearbySheet(
         shadowElevation = 14.dp,
     ) {
         Column(Modifier.navigationBarsPadding()) {
-            SheetHead(title = "Perto de você", detail = "Pontos em até 700 m") {
+            SheetHead(
+                title = state.place.let { if (it == null) "Perto de você" else if (it.name.isEmpty()) "Perto deste lugar" else "Perto de ${it.name}" },
+                detail = "Até 700 m. Toque no mapa para mudar.",
+            ) {
                 RoundButton(R.drawable.ic_close, "Fechar") { vm.closeNearby() }
             }
             Box(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp)) {
@@ -402,7 +405,7 @@ fun NearbySheet(
                     contentAlignment = Alignment.Center,
                 ) { CircularProgressIndicator() }
                 state.nearbyStops.isEmpty() -> Text(
-                    text = "Nenhum ponto com linhas mapeadas em 700 m. Tente buscar a linha pelo número.",
+                    text = "Nenhum ponto de ônibus em até 700 m. Toque em outro lugar do mapa.",
                     modifier = Modifier.padding(vertical = 20.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

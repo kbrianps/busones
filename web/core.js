@@ -3,7 +3,7 @@
  */
 (function (root, factory) {
   const api = factory();
-  api.VERSION = 'busones-0.4.0';
+  api.VERSION = 'busones-0.5.0';
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.BusonesCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
@@ -176,8 +176,55 @@
     return nearest != null ? nearest : 0;
   }
 
+  const SAME_STOP_M = 300;
+
   function normalizeSearch(s) {
     return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  }
+
+  function stopGroups(stops, stopLines) {
+    const byName = new Map();
+    for (const [id, lat, lon, name] of stops) {
+      const lines = stopLines[id] || [];
+      const key = normalizeSearch(name);
+      if (!lines.length || !key) continue;
+      const same = byName.get(key) || byName.set(key, []).get(key);
+      const at = { lat: Number(lat), lon: Number(lon) };
+      const group = same.find((g) => haversineM(g, at) <= SAME_STOP_M);
+      if (group) lines.forEach((code) => group.lines.includes(code) || group.lines.push(code));
+      else same.push({ id, key, name, ...at, lines: [...lines] });
+    }
+    return [...byName.values()].flat();
+  }
+
+  function mergeSameName(nearest) {
+    const byName = new Map();
+    for (const stop of nearest) {
+      const key = normalizeSearch(stop.name);
+      const first = byName.get(key);
+      byName.set(key, first ? { ...first, lines: [...new Set([...first.lines, ...stop.lines])] } : stop);
+    }
+    return [...byName.values()];
+  }
+
+  function matchStops(groups, query, limit = 5) {
+    const q = normalizeSearch(query);
+    if (q.length < 3) return [];
+    const rank = ({ key }) => (key === q ? 0 : key.startsWith(q) ? 1 : key.includes(` ${q}`) ? 2 : 3);
+    return groups
+      .filter((g) => g.key.includes(q))
+      .sort((a, b) => rank(a) - rank(b) || b.lines.length - a.lines.length || a.name.localeCompare(b.name))
+      .slice(0, limit);
+  }
+
+  function stopsFirst(lines, query) {
+    const compact = normalizeSearch(query).replace(/\s+/g, '');
+    return !lines.some((line) => normalizeSearch(line.code).startsWith(compact));
+  }
+
+  function linesPreview(lines) {
+    const rest = lines.length - 4;
+    return `Passam ${lines.slice(0, 4).join(', ')}${rest > 0 ? ` e mais ${rest}` : ''}`.replace(/^Passam ([^,]+)$/, 'Passa $1');
   }
 
   function matchLines(lines, query, limit = 25) {
@@ -470,6 +517,11 @@
     stopsAway,
     lineDirForBus,
     normalizeSearch,
+    stopGroups,
+    mergeSameName,
+    matchStops,
+    stopsFirst,
+    linesPreview,
     matchLines,
     parseIsoMs,
     parseItsPage,

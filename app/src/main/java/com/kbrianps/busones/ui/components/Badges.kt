@@ -128,7 +128,7 @@ fun SheetHead(title: String, detail: String? = null, badge: @Composable () -> Un
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 14.sp,
                     lineHeight = 19.sp,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

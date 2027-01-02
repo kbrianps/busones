@@ -76,13 +76,16 @@ fun BusMap(
     coveredBottomPx: Float,
     sheetOpen: Boolean,
     onBusTap: (String, String) -> Unit,
-    onEmptyTap: () -> Unit,
+    onEmptyTap: (Pt) -> Unit,
+    onLongPress: (Pt) -> Unit,
+    place: Pt?,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val latestOnBusTap by rememberUpdatedState(onBusTap)
     val latestCoveredBottomPx by rememberUpdatedState(coveredBottomPx)
     val latestOnEmptyTap by rememberUpdatedState(onEmptyTap)
+    val latestOnLongPress by rememberUpdatedState(onLongPress)
     var ready by remember { mutableStateOf<ReadyMap?>(null) }
     val mapView = remember {
         MapLibre.getInstance(context)
@@ -107,7 +110,7 @@ fun BusMap(
         mapView.getMapAsync { map ->
             if (disposed) return@getMapAsync
             mapView.isFocusable = false
-            setUpMap(map, context, { line, id -> latestOnBusTap(line, id) }, { latestOnEmptyTap() })
+            setUpMap(map, context, { line, id -> latestOnBusTap(line, id) }, { latestOnEmptyTap(it) }, { latestOnLongPress(it) })
             val json = context.assets.open("map-style.json").bufferedReader().use { it.readText() }
             map.setStyle(Style.Builder().fromJson(json)) { style ->
                 if (disposed) return@setStyle
@@ -143,6 +146,11 @@ fun BusMap(
         style.setFeatures(SOURCE_USER, listOfNotNull(userLocation?.let { Feature.fromGeometry(it.toPoint()) }))
     }
 
+    LaunchedEffect(ready, place) {
+        val style = ready?.style ?: return@LaunchedEffect
+        style.setFeatures(SOURCE_PLACE, listOfNotNull(place?.let { Feature.fromGeometry(it.toPoint()) }))
+    }
+
     LaunchedEffect(ready, mapCommand?.nonce) {
         val map = ready?.map ?: return@LaunchedEffect
         val cmd = mapCommand ?: return@LaunchedEffect
@@ -168,7 +176,7 @@ fun BusMap(
     }
 }
 
-private fun setUpMap(map: MapLibreMap, context: Context, onBusTap: (String, String) -> Unit, onEmptyTap: () -> Unit) {
+private fun setUpMap(map: MapLibreMap, context: Context, onBusTap: (String, String) -> Unit, onEmptyTap: (Pt) -> Unit, onLongPress: (Pt) -> Unit) {
     map.cameraPosition = CameraPosition.Builder().target(LatLng(RIO_LAT, RIO_LON)).zoom(11.2).build()
     map.setMinZoomPreference(8.0)
     map.setMaxZoomPreference(18.5)
@@ -185,13 +193,17 @@ private fun setUpMap(map: MapLibreMap, context: Context, onBusTap: (String, Stri
         val p = map.projection.toScreenLocation(latLng)
         val reach = 10 * context.resources.displayMetrics.density
         val hit = map.queryRenderedFeatures(RectF(p.x - reach, p.y - reach, p.x + reach, p.y + reach), LAYER_BUSES).firstOrNull()
-        if (hit != null) onBusTap(hit.getStringProperty("line"), hit.getStringProperty("bus")) else onEmptyTap()
+        if (hit != null) onBusTap(hit.getStringProperty("line"), hit.getStringProperty("bus")) else onEmptyTap(Pt(latLng.latitude, latLng.longitude))
         hit != null
+    }
+    map.addOnMapLongClickListener { latLng ->
+        onLongPress(Pt(latLng.latitude, latLng.longitude))
+        true
     }
 }
 
 private fun addLiveLayers(style: Style, context: Context) {
-    listOf(SOURCE_ROUTE, SOURCE_STOPS, SOURCE_USER, SOURCE_BUSES).forEach { style.addSource(GeoJsonSource(it)) }
+    listOf(SOURCE_ROUTE, SOURCE_STOPS, SOURCE_PLACE, SOURCE_USER, SOURCE_BUSES).forEach { style.addSource(GeoJsonSource(it)) }
     val lineColor = Expression.toColor(Expression.get("color"))
     style.addLayer(
         LineLayer("live-route", SOURCE_ROUTE).withProperties(
@@ -235,7 +247,16 @@ private fun addLiveLayers(style: Style, context: Context) {
             ),
         )
     )
-    style.addImage("user-pin", userPin(context))
+    style.addImage("user-pin", uprightPin(context, 0xFFE0282E.toInt()))
+    style.addImage("place-pin", uprightPin(context, 0xFF10222E.toInt()))
+    style.addLayer(
+        SymbolLayer("live-place", SOURCE_PLACE).withProperties(
+            PropertyFactory.iconImage("place-pin"),
+            PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+            PropertyFactory.iconAllowOverlap(true),
+            PropertyFactory.iconIgnorePlacement(true),
+        )
+    )
     style.addLayer(
         SymbolLayer("live-user", SOURCE_USER).withProperties(
             PropertyFactory.iconImage("user-pin"),
@@ -352,7 +373,7 @@ private fun Canvas.outline(shape: Path, width: Float, argb: Int) {
 
 private fun fillPaint(argb: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = argb }
 
-private fun userPin(context: Context): Bitmap {
+private fun uprightPin(context: Context, color: Int): Bitmap {
     val d = context.resources.displayMetrics.density
     val bitmap = Bitmap.createBitmap((36 * d).toInt(), (45 * d).toInt(), Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
@@ -360,7 +381,7 @@ private fun userPin(context: Context): Bitmap {
     canvas.translate(18f, 17f)
     val shape = pointedPath(13f, -25f)
     canvas.outline(shape, 3.5f, AndroidColor.WHITE)
-    canvas.drawPath(shape, fillPaint(0xFFE0282E.toInt()))
+    canvas.drawPath(shape, fillPaint(color))
     canvas.drawCircle(0f, 0f, 5f, fillPaint(AndroidColor.WHITE))
     return bitmap
 }
@@ -397,6 +418,7 @@ private fun busIcon(context: Context, look: BusLook): Bitmap {
 private const val SOURCE_ROUTE = "live-route"
 private const val SOURCE_STOPS = "live-stops"
 private const val SOURCE_USER = "live-user"
+private const val SOURCE_PLACE = "live-place"
 private const val SOURCE_BUSES = "live-buses"
 private const val LAYER_BUSES = "live-buses"
 private const val CENTER_ZOOM = 14.5

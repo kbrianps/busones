@@ -1,5 +1,6 @@
 package com.kbrianps.busones.ui
 
+import com.kbrianps.busones.core.data.stopsFirst
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Application
@@ -58,6 +59,8 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
     private var pollJob: Job? = null
     private var selectionJob: Job? = null
     private var overviewJob: Job? = null
+    private var stopSearchJob: Job? = null
+    private var placeJob: Job? = null
     private var overviewFitted = false
     private var foreground = false
     private var nonce = 0L
@@ -104,12 +107,19 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
             old.copy(
                 query = q,
                 suggestions = if (q.isBlank()) emptyList() else matchLines(allLines, q).take(25),
-            )
+                stopSuggestions = if (q.trim().length < 3) emptyList() else old.stopSuggestions,
+            ).let { it.copy(stopsFirst = stopsFirst(it.suggestions, q)) }
+        }
+        stopSearchJob?.cancel()
+        if (q.trim().length < 3) return
+        stopSearchJob = viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) { repo.searchStops(q) }
+            _state.update { if (it.query == q) it.copy(stopSuggestions = found) else it }
         }
     }
 
     fun clearQuery() {
-        _state.update { it.copy(query = "", suggestions = emptyList()) }
+        _state.update { it.copy(query = "", suggestions = emptyList(), stopSuggestions = emptyList()) }
     }
 
     fun searchLine(code: String) {
@@ -131,6 +141,8 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 query = "",
                 suggestions = emptyList(),
+                stopSuggestions = emptyList(),
+                place = null,
                 selectedLine = null,
                 selectedDirIndex = null,
                 buses = known,
@@ -412,7 +424,7 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeNearby() {
         _state.update {
-            it.copy(overlay = if (it.selectedLine != null) Overlay.LINE else Overlay.NONE)
+            it.copy(overlay = if (it.selectedLine != null) Overlay.LINE else Overlay.NONE, place = null)
         }
     }
 
@@ -469,13 +481,39 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onLocationDenied() {
         _state.update {
-            it.copy(notice = "Permita a localização para ver os pontos mais próximos. O GPS fica só no aparelho.")
+            it.copy(notice = "Sem a localização, busque um ponto pelo nome ou segure o dedo no mapa.")
         }
     }
 
     /** Obtém a localização (uma vez) e abre a lista de pontos próximos. */
+    fun showPlace(at: Pt, name: String = "") {
+        placeJob?.cancel()
+        _state.update {
+            it.copy(
+                place = Place(at, name),
+                query = "",
+                suggestions = emptyList(),
+                stopSuggestions = emptyList(),
+                nearbyLoading = true,
+                nearbyStops = emptyList(),
+                overlay = Overlay.NEARBY,
+                notice = null,
+                mapCommand = MapCommand(MapCommand.Kind.CENTER_POINT, ++nonce, lat = at.lat, lon = at.lon),
+            )
+        }
+        placeJob = viewModelScope.launch { loadNearby(at) }
+    }
+
+    private suspend fun loadNearby(at: Pt) {
+        val stops = withContext(Dispatchers.IO) {
+            runCatching { repo.nearbyStops(at.lat, at.lon) }.getOrDefault(emptyList())
+        }
+        _state.update { it.copy(nearbyStops = stops, nearbyLoading = false) }
+    }
+
     fun locateAndShowNearby() {
-        viewModelScope.launch {
+        placeJob?.cancel()
+        placeJob = viewModelScope.launch {
             val location = currentLocation()
             if (location == null) {
                 _state.update { it.copy(notice = "Não consegui obter sua localização agora.") }
@@ -486,6 +524,7 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(
                     userLocation = pt,
+                    place = null,
                     nearbyLoading = true,
                     nearbyStops = emptyList(),
                     overlay = Overlay.NEARBY,
@@ -498,10 +537,7 @@ class BusonesViewModel(app: Application) : AndroidViewModel(app) {
                     ),
                 )
             }
-            val stops = withContext(Dispatchers.IO) {
-                runCatching { repo.nearbyStops(pt.lat, pt.lon) }.getOrDefault(emptyList())
-            }
-            _state.update { it.copy(nearbyStops = stops, nearbyLoading = false) }
+            loadNearby(pt)
         }
     }
 
